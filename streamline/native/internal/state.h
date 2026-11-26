@@ -96,9 +96,8 @@ struct FgOptionsRecord {
     uint32_t numFramesToGenerate = 1;
 };
 
-struct DlssOwnedImage {
+struct DlssBoundImage {
     VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
 };
@@ -112,7 +111,7 @@ struct DlssMotionPass {
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     VkDescriptorSet sets[kMotionDescriptorRing] = {};
     uint32_t nextSet = 0;
-    uint64_t boundViews[kMotionDescriptorRing][4] = {};
+    uint64_t boundViews[kMotionDescriptorRing][5] = {};
 };
 
 struct DlssState {
@@ -143,13 +142,13 @@ struct DlssState {
     uint32_t reflexMode = 1;
     uint32_t reflexSetOptionsCalls = 0;
     uint32_t reflexFrameLimitUs = 0;
-    DlssOwnedImage motionImage;
-    DlssOwnedImage outputImage;
-    DlssOwnedImage rrOutputImage;
-    DlssOwnedImage fgDepthImage;
-    DlssOwnedImage fgHudlessImage;
-    DlssOwnedImage fgUiImage;
-    DlssOwnedImage fgMotionImage;
+    DlssBoundImage motionImage;
+    DlssBoundImage outputImage;
+    DlssBoundImage rrOutputImage;
+    DlssBoundImage fgDepthImage;
+    DlssBoundImage fgHudlessImage;
+    DlssBoundImage fgUiImage;
+    DlssBoundImage fgMotionImage;
     DlssMotionPass motionPass;
     uint32_t imagesRenderWidth = 0;
     uint32_t imagesRenderHeight = 0;

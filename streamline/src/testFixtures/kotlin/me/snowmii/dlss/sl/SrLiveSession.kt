@@ -7,6 +7,8 @@ import me.snowmii.streamline.EvaluationRequest
 import me.snowmii.streamline.ExtensionBootstrap
 import me.snowmii.dlss.bridge.HeadlessVulkanFixture
 import me.snowmii.dlss.api.ImageBinding
+import me.snowmii.dlss.vk.VulkanContext
+import me.snowmii.dlss.vk.VulkanContextRegistry
 import me.snowmii.streamline.Native
 import me.snowmii.streamline.NativeTestAccess
 import me.snowmii.streamline.StreamlineSession
@@ -75,8 +77,21 @@ object SrLiveSession {
 					),
 					"initialize must record the activated Vulkan tuple",
 				)
-				block(bridge, fixture)
+				withRegisteredContext(fixture, graphicsFamily) { block(bridge, fixture) }
 			}
+		}
+	}
+
+	private fun withRegisteredContext(fixture: HeadlessVulkanFixture, graphicsFamily: Int, block: () -> Unit) {
+		VulkanContextRegistry.register(VulkanContext.fromCapturedDevice(
+			fixture.instanceAddress(), fixture.vkPhysicalDevice(), fixture.vkDevice(), fixture.vmaAllocator(),
+			fixture.queueAddress(), graphicsFamily, 0, graphicsFamily, 0,
+			{ fixture.allocateAndBeginCommandBuffer() }, { fixture.endSubmitAndWait(it) }, { it.run() },
+		))
+		try {
+			block()
+		} finally {
+			VulkanContextRegistry.register(null)
 		}
 	}
 

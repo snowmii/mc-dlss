@@ -19,6 +19,8 @@ import me.snowmii.streamline.EvaluationRequest
 import me.snowmii.streamline.FgTagRequest
 import me.snowmii.streamline.FrameTimings
 import me.snowmii.dlss.api.ImageBinding
+import me.snowmii.dlss.api.RayReconstruction
+import me.snowmii.dlss.api.RayReconstructionGuides
 import me.snowmii.streamline.MotionRequest
 import me.snowmii.streamline.PresentTarget
 import me.snowmii.streamline.SrTagRequest
@@ -85,6 +87,37 @@ class FgFrameCompositionTest {
 			calls.fgConfigures.single(),
 			"the frame's FG options must record with the back-buffer count the swapchain policy declares",
 		)
+	}
+
+	@Test
+	fun `FG and motion use ray depth throughout an RR frame`() {
+		val calls = RecordingNativeApi()
+		val policy = FgSurfacePolicy().apply { setFrameGenerationActive(true) }
+		val harness = harness(calls, policy, fgInputs())
+		val previousEnabled = RayReconstruction.enabled
+		val previousGuides = RayReconstruction.guides
+		val rayDepth = ImageBinding(801L, 802L, 100)
+		val guides = RayReconstructionGuides(scene().color, scene().color, scene().color, scene().color, depth = rayDepth)
+		RayReconstruction.enabled = true
+		try {
+			for ((depth, rejectRr) in listOf(rayDepth to false, null to false, rayDepth to true)) {
+				calls.rejectRr = rejectRr
+				RayReconstruction.guides = java.util.function.Supplier { guides.copy(depth = depth) }
+				calls.motionRequests.clear()
+				calls.fgTags.clear()
+				assertTrue(harness.evaluation.evaluateFrame(scene(), jitter(), motion(), DESTINATION,
+					camera = DlssCameraSample(Matrix4f(), Matrix4f(), 0.0, 64.0, 0.0)))
+				val expected = depth ?: scene().depth
+				val motionDepths = if (rejectRr) listOf(expected, scene().depth, expected) else listOf(expected)
+				assertEquals(motionDepths, calls.motionRequests.map { it.depth })
+				assertEquals(listOf(expected, expected), calls.fgTags.map { it.depth })
+				assertEquals(if (rejectRr) scene().depth else expected, calls.evaluateRequests.last().depth)
+			}
+		} finally {
+			RayReconstruction.enabled = previousEnabled
+			RayReconstruction.guides = previousGuides
+			harness.evaluation.close()
+		}
 	}
 
 	@Test
@@ -382,6 +415,8 @@ class FgFrameCompositionTest {
 		val fgTags = mutableListOf<FgTagRequest>()
 		val fgConfigures = mutableListOf<Int>()
 		val evaluateRequests = mutableListOf<EvaluationRequest>()
+		val motionRequests = mutableListOf<MotionRequest>()
+		var rejectRr = false
 		var handoffs = 0
 
 		override fun initialize(
@@ -438,7 +473,11 @@ class FgFrameCompositionTest {
 			return StreamlineSession.SUCCESS_RESULT
 		}
 
+		override fun prepareRayReconstruction(request: me.snowmii.streamline.RrPrepareRequest): Int =
+			if (request.enabled && rejectRr) 0xBAD00005.toInt() else StreamlineSession.SUCCESS_RESULT
+
 		override fun writeMotion(request: MotionRequest): Int {
+			motionRequests += request
 			order += "writeMotion"
 			return StreamlineSession.SUCCESS_RESULT
 		}

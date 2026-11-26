@@ -220,7 +220,7 @@ sl::DLSSGOptions make_fg_options(const uint32_t numBackBuffers,
     options.colorHeight = g_state.outputHeight;
     options.colorBufferFormat = VK_FORMAT_R8G8B8A8_UNORM;
     options.mvecBufferFormat = static_cast<uint32_t>(kMotionFormat);
-    options.depthBufferFormat = VK_FORMAT_D32_SFLOAT;
+    options.depthBufferFormat = static_cast<uint32_t>(kFgDepthFormat);
     options.hudLessBufferFormat = VK_FORMAT_R8G8B8A8_UNORM;
     options.uiBufferFormat = VK_FORMAT_R8G8B8A8_UNORM;
     return options;
@@ -640,9 +640,9 @@ sl::Resource make_tagged_resource(void* native, void* memory, void* view, uint32
 }
 
 static void record_flip_blit(const VkCommandBuffer commandBuffer, const uint64_t sourceImage,
-                             DlssOwnedImage& destination, const uint32_t width,
-                             const uint32_t height, const bool isDepth) noexcept {
-    const VkImageSubresourceRange range = image_range_of(isDepth);
+                             DlssBoundImage& destination, const uint32_t width,
+                             const uint32_t height) noexcept {
+    const VkImageSubresourceRange range = image_range_of(false);
     const ImageTransitionDesc preBlit[2] = {
         {from_uint64<VkImage>(sourceImage), range, kEngineRestingLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -664,8 +664,7 @@ static void record_flip_blit(const VkCommandBuffer commandBuffer, const uint64_t
     region.dstOffsets[1] = VkOffset3D{static_cast<int32_t>(width), 0, 1};
     vkCmdBlitImage(commandBuffer, from_uint64<VkImage>(sourceImage),
                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination.image,
-                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region,
-                   isDepth ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
 
     const ImageTransitionDesc postBlit[2] = {
         {from_uint64<VkImage>(sourceImage), range, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kEngineRestingLayout,
@@ -908,15 +907,15 @@ int32_t tag_sr_resources(const McDlssTagInfo& info) noexcept {
         kDlssInputLayout, renderWidth, renderHeight, info.depth.format);
     sl::Resource motionResource = make_tagged_resource(
         reinterpret_cast<void*>(g_state.motionImage.image),
-        reinterpret_cast<void*>(g_state.motionImage.memory),
+        nullptr,
         reinterpret_cast<void*>(g_state.motionImage.view),
         kDlssInputLayout, renderWidth, renderHeight,
         static_cast<uint32_t>(kMotionFormat));
-    const DlssOwnedImage& evaluationOutput =
+    const DlssBoundImage& evaluationOutput =
         g_state.rrArmed ? g_state.rrOutputImage : g_state.outputImage;
     sl::Resource outputResource = make_tagged_resource(
         reinterpret_cast<void*>(evaluationOutput.image),
-        reinterpret_cast<void*>(evaluationOutput.memory),
+        nullptr,
         reinterpret_cast<void*>(evaluationOutput.view),
         kDlssOutputLayout, outputWidth, outputHeight,
         static_cast<uint32_t>(g_state.rrArmed ? kRrOutputFormat : kOutputFormat));
@@ -1043,7 +1042,7 @@ int32_t tag_fg_resources(const McDlssFgTagInfo& info) noexcept {
         !valid_image(info.ui)) {
         return kInvalidParameter;
     }
-    if (info.depth.format != static_cast<uint32_t>(VK_FORMAT_D32_SFLOAT) ||
+    if (!valid_fg_depth_format(info.depth.format) ||
         info.hudless.format != static_cast<uint32_t>(VK_FORMAT_R8G8B8A8_UNORM) ||
         info.ui.format != static_cast<uint32_t>(VK_FORMAT_R8G8B8A8_UNORM)) {
         return kInvalidParameter;
@@ -1075,40 +1074,46 @@ int32_t tag_fg_resources(const McDlssFgTagInfo& info) noexcept {
 
     const uint32_t frameIndex = static_cast<uint32_t>(*frameToken);
     const bool afterSrTag = g_state.frameEligibility.srArmedAt(frameIndex);
+    for (DlssBoundImage* copy : {&g_state.fgDepthImage, &g_state.fgMotionImage}) {
+        if (copy->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+            record_layout_transition(commandBuffer, copy->image, image_range_of(false),
+                                     VK_IMAGE_LAYOUT_UNDEFINED, kEngineRestingLayout);
+            copy->layout = kEngineRestingLayout;
+        }
+    }
     if (afterSrTag && g_state.frameEligibility.copiesNeededFor(frameIndex)) {
-        record_flip_blit(commandBuffer, info.depth.image, g_state.fgDepthImage,
-                         renderWidth, renderHeight, true);
         record_flip_blit(commandBuffer, info.hudless.image, g_state.fgHudlessImage,
-                         outputWidth, outputHeight, false);
+                         outputWidth, outputHeight);
         record_flip_blit(commandBuffer, info.ui.image, g_state.fgUiImage,
-                         outputWidth, outputHeight, false);
+                         outputWidth, outputHeight);
         g_state.frameEligibility.recordCopies(frameIndex);
     }
 
     sl::Resource depthResource = make_tagged_resource(
         reinterpret_cast<void*>(g_state.fgDepthImage.image),
-        reinterpret_cast<void*>(g_state.fgDepthImage.memory),
+        nullptr,
         reinterpret_cast<void*>(g_state.fgDepthImage.view),
-        kEngineRestingLayout, renderWidth, renderHeight, info.depth.format);
+        kEngineRestingLayout, renderWidth, renderHeight,
+        static_cast<uint32_t>(kFgDepthFormat));
     sl::Resource hudlessResource = make_tagged_resource(
         reinterpret_cast<void*>(g_state.fgHudlessImage.image),
-        reinterpret_cast<void*>(g_state.fgHudlessImage.memory),
+        nullptr,
         reinterpret_cast<void*>(g_state.fgHudlessImage.view),
         kEngineRestingLayout, outputWidth, outputHeight, info.hudless.format);
     sl::Resource uiResource = make_tagged_resource(
         reinterpret_cast<void*>(g_state.fgUiImage.image),
-        reinterpret_cast<void*>(g_state.fgUiImage.memory),
+        nullptr,
         reinterpret_cast<void*>(g_state.fgUiImage.view),
         kEngineRestingLayout, outputWidth, outputHeight, info.ui.format);
     sl::Resource motionResource = make_tagged_resource(
         reinterpret_cast<void*>(g_state.fgMotionImage.image),
-        reinterpret_cast<void*>(g_state.fgMotionImage.memory),
+        nullptr,
         reinterpret_cast<void*>(g_state.fgMotionImage.view),
         kEngineRestingLayout, renderWidth, renderHeight,
         static_cast<uint32_t>(kMotionFormat));
 
     static sl::SubresourceRange depthRange{};
-    depthRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    depthRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     depthRange.baseMipLevel = 0;
     depthRange.levelCount = 1;
     depthRange.baseArrayLayer = 0;

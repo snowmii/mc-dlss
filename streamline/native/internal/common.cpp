@@ -50,6 +50,11 @@ bool valid_image(const McDlssImage& image) noexcept {
            image.format != static_cast<uint32_t>(VK_FORMAT_UNDEFINED);
 }
 
+bool valid_fg_depth_format(const uint32_t format) noexcept {
+    return format == static_cast<uint32_t>(VK_FORMAT_D32_SFLOAT) ||
+           format == static_cast<uint32_t>(VK_FORMAT_R32_SFLOAT);
+}
+
 bool valid_rr_bias_current_color(const McDlssImage& image) noexcept {
     if (image.image == 0 && image.view == 0) return true;
     return valid_image(image) &&

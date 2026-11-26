@@ -209,7 +209,7 @@ class LifecycleAdapter(
 			return false
 		}
 
-		return invokeStatus(DlssNativeStage.TAG) {
+		return invokeStatus(DlssNativeStage.TAG_FG) {
 			native.tagFrameGenerationResources(request)
 		}
 	}

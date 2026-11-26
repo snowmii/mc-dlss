@@ -37,14 +37,17 @@ dependencies {
 	implementation("org.joml:joml:$jomlVersion")
 	api("org.lwjgl:lwjgl:$lwjglVersion")
 	api("org.lwjgl:lwjgl-vulkan:$lwjglVersion")
+	api("org.lwjgl:lwjgl-vma:$lwjglVersion")
 
 	testImplementation("org.junit.jupiter:junit-jupiter:$junitVersion")
 	testImplementation(kotlin("test"))
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher:$junitPlatformVersion")
 	testRuntimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-windows")
+	testRuntimeOnly("org.lwjgl:lwjgl-vma:$lwjglVersion:natives-windows")
 	testFixturesImplementation("org.junit.jupiter:junit-jupiter:$junitVersion")
 	testFixturesImplementation("it.unimi.dsi:fastutil:$fastutilVersion")
 	testFixturesImplementation("org.lwjgl:lwjgl-vulkan:$lwjglVersion")
+	testFixturesImplementation("org.lwjgl:lwjgl-vma:$lwjglVersion")
 }
 
 val streamlineSdkVersion = providers.gradleProperty("streamline_sdk_version").get()

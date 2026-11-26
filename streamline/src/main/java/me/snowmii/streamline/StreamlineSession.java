@@ -155,15 +155,16 @@ public interface StreamlineSession extends AutoCloseable {
 	FgMultiplier queryFgMultiplier();
 
 	/**
-	 * Returns the native-owned motion and output images for the configured dimensions,
-	 * creating them on first use and reusing them while that configuration holds.
+	 * Returns the motion and output images for the configured dimensions, allocating every
+	 * evaluation image and the motion probe from the registered context's VMA allocator on first
+	 * use, handing them to the native module, and reusing them while that configuration holds.
 	 *
 	 * <p>Reported so the caller can see what it is rendering through and drive their release.
-	 * They are never passed back in for an evaluation - the bridge reaches its own images
-	 * directly.
+	 * They are never passed back in for an evaluation - the bridge already holds them.
 	 */
 	EvaluationImages acquireImages();
 
+	/** Has the native module forget the images after a device wait, then frees them. */
 	int releaseImages();
 
 	/**
@@ -206,7 +207,7 @@ public interface StreamlineSession extends AutoCloseable {
 	 * Records the DLSS evaluation on the caller's command buffer.
 	 *
 	 * <p>The request carries only the engine's colour and depth. The motion and output images
-	 * are the bridge's own, allocated by {@link #acquireImages()} from the configured
+	 * are already held by the bridge, bound by {@link #acquireImages()} at the configured
 	 * dimensions, so handing them back would be the caller returning handles the bridge already
 	 * holds.
 	 */
@@ -245,13 +246,13 @@ public interface StreamlineSession extends AutoCloseable {
 	 * Tags one frame's DLSS-G resources on the caller's command buffer, through Streamline's
 	 * frame-based resource tagging ({@code slGetNewFrameToken} + {@code slSetTagForFrame}).
 	 *
-	 * <p>The request carries the engine's render-sized depth (D32_SFLOAT) and its output-sized
-	 * HUD-less colour and UI colour+alpha targets (both R8G8B8A8_UNORM); the formats must match
-	 * the ones {@link #configureFg} recorded, and anything else is refused. The motion source
-	 * is always the bridge's own motion image - filled by {@link #writeMotion} on the
-	 * camera-only route - so no engine velocity companion crosses on the tag. The call is
-	 * refused until {@link #configureFg} recorded the DLSS-G options and the bridge's own
-	 * motion image was acquired for the configured dimensions: the frame's four tags always
+	 * <p>The request carries the engine's render-sized depth (D32_SFLOAT or R32_SFLOAT) and its
+	 * output-sized HUD-less colour and UI colour+alpha targets (both R8G8B8A8_UNORM); the formats
+	 * must be compatible with what {@link #configureFg} recorded, and anything else is refused.
+	 * Motion and flipped R32_SFLOAT depth come from {@link #writeMotion} when
+	 * {@code fgConsumingFrame} is set, so no engine velocity companion crosses on the tag. The call
+	 * is refused until {@link #configureFg} recorded the DLSS-G options and the bridge's own
+	 * images were acquired for the configured dimensions: the frame's four tags always
 	 * record together, never as a partial set. The backbuffer/output chain is present
 	 * interception rather than a tag, so no output image is carried.
 	 *
@@ -527,7 +528,7 @@ public interface StreamlineSession extends AutoCloseable {
 
 	/**
 	 * The module-owned FG orientation copies the {@link #tagFrameGenerationResources(FgTagRequest)} tag
-	 * names: the backbuffer-oriented flipped depth (render-sized D32_SFLOAT), HUD-less and UI
+	 * names: the backbuffer-oriented flipped depth (render-sized R32_SFLOAT), HUD-less and UI
 	 * colours (output-sized RGBA8_UNORM), and the flipped motion image (render-sized
 	 * R16G16_SFLOAT) whose y component the motion dispatches negate.
 	 *

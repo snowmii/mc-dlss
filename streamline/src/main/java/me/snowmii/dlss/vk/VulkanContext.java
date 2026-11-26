@@ -33,6 +33,7 @@ public final class VulkanContext {
 	private final long instanceHandle;
 	private final VkPhysicalDevice vkPhysicalDevice;
 	private final VkDevice vkDevice;
+	private final long vmaAllocator;
 	private final long physicalDeviceHandle;
 	private final long deviceHandle;
 	private final long graphicsQueueHandle;
@@ -51,6 +52,7 @@ public final class VulkanContext {
 		final long instanceHandle,
 		final VkPhysicalDevice vkPhysicalDevice,
 		final VkDevice vkDevice,
+		final long vmaAllocator,
 		final long physicalDeviceHandle,
 		final long deviceHandle,
 		final long graphicsQueueHandle,
@@ -80,6 +82,7 @@ public final class VulkanContext {
 		this.instanceHandle = instanceHandle;
 		this.vkPhysicalDevice = vkPhysicalDevice;
 		this.vkDevice = vkDevice;
+		this.vmaAllocator = vmaAllocator;
 		this.physicalDeviceHandle = physicalDeviceHandle;
 		this.deviceHandle = deviceHandle;
 		this.graphicsQueueHandle = graphicsQueueHandle;
@@ -118,6 +121,14 @@ public final class VulkanContext {
 			throw new IllegalStateException("VulkanContext has no live VkDevice (handle-only context)");
 		}
 		return vkDevice;
+	}
+
+	/** The device's VMA allocator from capture; every buffer and image the bridge needs comes from it. */
+	public long requireVmaAllocator() {
+		if (vmaAllocator == 0L) {
+			throw new IllegalStateException("VulkanContext has no VMA allocator (handle-only context)");
+		}
+		return vmaAllocator;
 	}
 
 	/** Live physical device from capture. */
@@ -246,6 +257,7 @@ public final class VulkanContext {
 		final long instance,
 		final VkPhysicalDevice vkPhysicalDevice,
 		final VkDevice vkDevice,
+		final long vmaAllocator,
 		final long vkQueue,
 		final int graphicsQueueFamily,
 		final int graphicsQueueIndex,
@@ -261,6 +273,7 @@ public final class VulkanContext {
 			instance,
 			vkPhysicalDevice,
 			vkDevice,
+			vmaAllocator,
 			vkPhysicalDevice.address(),
 			vkDevice.address(),
 			vkQueue,
@@ -291,6 +304,7 @@ public final class VulkanContext {
 			instance,
 			null,
 			null,
+			0L,
 			vkPhysicalDevice,
 			vkDevice,
 			vkQueue,

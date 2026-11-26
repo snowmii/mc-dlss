@@ -403,29 +403,17 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_query_fg_multiplier(uint32_t* current,
     }
 }
 
-MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_acquire_images(McDlssImage* motion,
-                                                         McDlssImage* output) {
+MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_bind_images(
+    const McDlssEvaluationResources* resources) {
     try {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (!g_state.sessionReady) {
             return kNotInitialized;
         }
-        if (motion == nullptr || output == nullptr) {
+        if (resources == nullptr) {
             return kInvalidParameter;
         }
-
-        const int32_t result = acquire_images();
-        if (result != kSuccess) {
-            return result;
-        }
-
-        motion->view = to_uint64(g_state.motionImage.view);
-        motion->image = to_uint64(g_state.motionImage.image);
-        motion->format = static_cast<uint32_t>(kMotionFormat);
-        output->view = to_uint64(g_state.outputImage.view);
-        output->image = to_uint64(g_state.outputImage.image);
-        output->format = static_cast<uint32_t>(kOutputFormat);
-        return kSuccess;
+        return bind_images(*resources);
     } catch (...) {
         return kFailure;
     }
@@ -459,7 +447,7 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_query_fg_images(McDlssImage* depth,
         }
         depth->view = to_uint64(g_state.fgDepthImage.view);
         depth->image = to_uint64(g_state.fgDepthImage.image);
-        depth->format = static_cast<uint32_t>(VK_FORMAT_D32_SFLOAT);
+        depth->format = static_cast<uint32_t>(kFgDepthFormat);
         hudless->view = to_uint64(g_state.fgHudlessImage.view);
         hudless->image = to_uint64(g_state.fgHudlessImage.image);
         hudless->format = static_cast<uint32_t>(kOutputFormat);

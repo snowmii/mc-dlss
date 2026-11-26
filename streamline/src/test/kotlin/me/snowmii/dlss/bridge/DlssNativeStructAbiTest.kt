@@ -3,7 +3,6 @@ package me.snowmii.dlss.bridge
 import me.snowmii.dlss.NativeBridge
 import me.snowmii.streamline.CameraConstants
 import me.snowmii.streamline.Dimensions
-import me.snowmii.streamline.EvaluationImages
 import me.snowmii.streamline.EvaluationRequest
 import me.snowmii.dlss.api.ImageBinding
 import me.snowmii.streamline.MotionRequest
@@ -69,13 +68,6 @@ class DlssNativeStructAbiTest {
 			assertEquals(StreamlineSession.SUCCESS_RESULT, native.presentOutput(PresentTarget(
 				101L, 601L, Dimensions(2560, 1440), ImageBinding(801L, 802L, 97),
 			)))
-			assertEquals(
-				EvaluationImages(
-					ImageBinding(401L, 402L, 403),
-					ImageBinding(501L, 502L, 503),
-				),
-				native.acquireImages(),
-			)
 		}
 	}
 
@@ -91,6 +83,11 @@ class DlssNativeStructAbiTest {
 			static_assert(offsetof(McDlssPresentInfo, image_view) == 48);
 			static_assert(offsetof(McDlssPresentInfo, image_format) == 56);
 			static_assert(offsetof(McDlssPresentInfo, image_usage) == 60);
+			static_assert(sizeof(McDlssEvaluationResources) == 192);
+			static_assert(offsetof(McDlssEvaluationResources, fg_motion) == 144);
+			static_assert(offsetof(McDlssEvaluationResources, probe_buffer) == 168);
+			static_assert(offsetof(McDlssEvaluationResources, probe_mapped) == 176);
+			static_assert(offsetof(McDlssEvaluationResources, probe_bytes) == 184);
 
 			extern "C" {
 			__declspec(dllexport) int __cdecl mc_dlss_initialize(
@@ -164,13 +161,7 @@ class DlssNativeStructAbiTest {
 					info->width == 2560 && info->height == 1440 &&
                     info->reflection.view == 801 && info->reflection.image == 802 && info->reflection.format == 97 && metadata;
 			}
-			__declspec(dllexport) int __cdecl mc_dlss_acquire_images(
-				McDlssImage* motion, McDlssImage* output) {
-				if (motion == nullptr || output == nullptr) return 0;
-				motion->view = 401; motion->image = 402; motion->format = 403;
-				output->view = 501; output->image = 502; output->format = 503;
-				return 1;
-			}
+			__declspec(dllexport) int __cdecl mc_dlss_bind_images(const McDlssEvaluationResources*) { return 1; }
 			__declspec(dllexport) int __cdecl mc_dlss_release_images() { return 1; }
 			__declspec(dllexport) int __cdecl mc_dlss_activate_vulkan_proxies(
 				uint64_t, uint64_t, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t) { return 1; }

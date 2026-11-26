@@ -7,8 +7,8 @@ import java.util.Objects;
 /**
  * One frame's DLSS-G resources, tagged on the caller's command buffer.
  *
- * <p>{@link #depth} must be D32_SFLOAT; {@link #hudless} and {@link #ui} must be
- * R8G8B8A8_UNORM — the formats the native FG options record. Anything else is refused.
+ * <p>{@link #depth} may be D32_SFLOAT or R32_SFLOAT; {@link #hudless} and {@link #ui} must be
+ * R8G8B8A8_UNORM — the colour formats the native FG options record. Anything else is refused.
  * Motion is the bridge's own image; native refuses until FG options are recorded and that
  * image is acquired. No output image: the backbuffer chain is present interception.
  */

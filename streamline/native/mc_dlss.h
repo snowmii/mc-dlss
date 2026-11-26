@@ -22,8 +22,8 @@ extern "C" {
  * owns every feature path.
  *
  * Every function returns 1 on success and an NGX-valued result code otherwise. The bridge
- * owns its images and motion pass; the Streamline runtime is process-wide and outlives the
- * bridge.
+ * owns its motion pass and borrows its images from the caller; the Streamline runtime is
+ * process-wide and outlives the bridge.
  *
  * The per-frame recording calls take a pointer to a description struct rather than a
  * long argument list. The struct is what makes the call self-describing: the flat form
@@ -260,7 +260,7 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_query_optimal_dimensions_rr(
  * default. Default (0) lets NVIDIA App / OTA select the model.
  *
  * These dimensions are the single source of truth for everything sized from them: the images
- * mc_dlss_acquire_images allocates, the tags mc_dlss_tag_sr_resources records, and the sizes
+ * mc_dlss_bind_images expects, the tags mc_dlss_tag_sr_resources records, and the sizes
  * the recording calls check their callers against.
  */
 MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_configure(
@@ -286,7 +286,7 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_configure(
  * and the queue-parallelism mode are recorded explicitly rather than inherited from the SDK
  * defaults, and the render/output extents and the five formats come from the stored
  * configuration: the backbuffer, HUD-less, and UI buffers at output size in RGBA8_UNORM, the
- * motion image at render size in R16G16_SFLOAT, and the depth at render size in D32_SFLOAT.
+ * motion image at render size in R16G16_SFLOAT, and the depth at render size in R32_SFLOAT.
  *
  * `num_back_buffers` is the swapchain's expected image count, declared as the app knows it;
  * adequacy against Streamline's requirement is verified by live validation.
@@ -340,28 +340,51 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_query_fg_multiplier(uint32_t* current,
                                                               uint32_t* max);
 
 /*
- * Native-owned evaluation images.
+ * Caller-owned evaluation images and the motion probe buffer.
  *
- * DLSS writes its upscaled result into images the engine does not own, and
- * reads camera motion from one the engine has to fill. Both the RGBA8 output scratch and the
- * RR-only RGBA16F output are allocated here, from the dimensions the last mc_dlss_configure
- * stored. The reported output is always the RGBA8 scratch, which the native RR tone-map pass
- * fills before the existing copy. The same call also allocates the four FG orientation copies the DLSS-G tag names - the flipped
- * depth (render-sized D32_SFLOAT), HUD-less and UI colours (output-sized RGBA8),
- * and flipped motion (render-sized R16G16_SFLOAT) - reported by
- * mc_dlss_query_fg_images.
+ * DLSS writes its upscaled result into images the engine does not render to, and reads camera
+ * motion from one the engine has to fill. The module allocates none of them: the caller
+ * creates every image and the probe buffer (Minecraft's VMA allocator on the mod side) and
+ * hands the handles over here. Each image is a single-level, single-layer 2D optimal-tiling
+ * image sized from the dimensions the last mc_dlss_configure stored, with a full-range view:
  *
- * Acquiring twice against unchanged configuration returns the same handles.
- * A configuration change destroys and recreates them. Partial failure leaves
- * nothing allocated, and mc_dlss_reset and mc_dlss_close release them before
- * the Vulkan device they belong to is destroyed.
+ *   motion      render size, R16G16_SFLOAT, storage | sampled | color attachment | transfer src/dst
+ *   output      output size, R8G8B8A8_UNORM, storage | sampled | transfer src/dst
+ *   rr_output   output size, R16G16B16A16_SFLOAT, storage | sampled
+ *   fg_depth    render size, R32_SFLOAT, storage | sampled | transfer src/dst
+ *   fg_hudless  output size, R8G8B8A8_UNORM, sampled | transfer src/dst
+ *   fg_ui       output size, R8G8B8A8_UNORM, sampled | transfer src/dst
+ *   fg_motion   render size, R16G16_SFLOAT, storage | sampled | transfer src
  *
- * These handles are reported so the caller can see what it is rendering through; they are
- * not carried back in for the evaluation, which reaches its own images directly.
+ * The reported evaluation output is always the RGBA8 `output`, which the native RR tone-map
+ * pass fills before the existing copy; the four fg_ images are the FG orientation copies the
+ * DLSS-G tag names, reported back by mc_dlss_query_fg_images.
+ *
+ * `probe_buffer` is a storage buffer of at least MC_DLSS_MOTION_PROBE_BYTES in host-visible,
+ * host-coherent memory, persistently mapped at `probe_mapped`; the module zeroes it here.
+ *
+ * Every format is checked; a mismatch or a missing handle binds nothing and answers
+ * FAIL_InvalidParameter. Binding replaces any earlier set after waiting for the device.
+ * The module never destroys what it was given: mc_dlss_release_images, mc_dlss_reset and
+ * mc_dlss_close only forget the handles (after a device wait), and the caller frees them once
+ * one of those calls returns.
  */
-MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_acquire_images(
-    McDlssImage* motion,
-    McDlssImage* output);
+#define MC_DLSS_MOTION_PROBE_BYTES (3u * 4u * (uint32_t)sizeof(float))
+
+typedef struct McDlssEvaluationResources {
+    McDlssImage motion;
+    McDlssImage output;
+    McDlssImage rr_output;
+    McDlssImage fg_depth;
+    McDlssImage fg_hudless;
+    McDlssImage fg_ui;
+    McDlssImage fg_motion;
+    uint64_t probe_buffer;
+    void* probe_mapped;
+    uint64_t probe_bytes;
+} McDlssEvaluationResources;
+
+MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_bind_images(const McDlssEvaluationResources* resources);
 
 MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_release_images(void);
 
@@ -403,7 +426,7 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_query_frame_timings(
  * DLSS reads motion from an image nothing in Minecraft fills, so the bridge fills it
  * itself: a compute dispatch reads the engine's depth image, maps every pixel's clip
  * position through `reprojection`, and stores the normalized-device difference into the
- * motion image mc_dlss_acquire_images returned. `reprojection` is 16 floats in
+ * motion image mc_dlss_bind_images bound. `reprojection` is 16 floats in
  * column-major order - the same layout GLSL and JOML use - and must be the jitter-free
  * reprojection, because the plugin is told this frame's jitter separately.
  *
@@ -519,11 +542,11 @@ typedef struct McDlssCameraConstants {
 
 /*
  * Records the DLSS evaluation on the caller's command buffer, reading the low-resolution
- * world colour and depth, the module's own motion and output images, and writing the
+ * world colour and depth, the bound motion and output images, and writing the
  * upscaled frame into the output image.
  *
- * Only the engine's two images are carried. The motion and output images are this module's
- * own - allocated by mc_dlss_acquire_images from the configured dimensions - so passing them
+ * Only the engine's two images are carried. The motion and output images are already held by
+ * the module - bound by mc_dlss_bind_images at the configured dimensions - so passing them
  * back in would be the caller handing the module handles it already holds, and every such
  * handle is one the module would then have to validate against itself.
  *
@@ -608,7 +631,7 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_query_fg_camera_constants(McDlssCameraC
  * scaling-input colour and the depth. The motion source is always the module's own motion
  * image - filled by mc_dlss_write_motion on the camera-only route - so no engine velocity companion is
  * carried or tagged. When the module's own output image
- * has been acquired for the configured dimensions (mc_dlss_acquire_images), it is tagged as
+ * has been bound for the configured dimensions (mc_dlss_bind_images), it is tagged as
  * the scaling-output colour as well; until then the call still succeeds with just the
  * engine's inputs, so tagging can run from the first frame on.
  *
@@ -689,21 +712,23 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_prepare_rr(const McDlssRrPrepareInfo* i
  * mirrors vertically relative to every engine texture, so the tag names module-owned
  * y-flipped copies instead. `depth`, `hudless`, and `ui` are still the engine's render-sized
  * depth, output-sized HUD-less colour, and output-sized UI colour+alpha target - on the
- * frame's post-evaluation call of the two the module records y-inverting blits from them into
- * its own flipped copies (depth at render size, the two colours at output size) and tags the copies;
- * the engine images are read as transfer sources, never written or relabeled, and handed
- * back in the layout they arrived in. The motion source is always the module's own flipped
- * motion copy - filled by mc_dlss_write_motion on the camera-only route, which mirrors the field
- * and negates its y component into that copy - so no engine velocity companion is carried or tagged.
+ * Tags one frame's DLSS-G resources on the caller's command buffer. `info->depth`,
+ * `info->hudless`, and `info->ui` are the engine's non-null render-sized depth (D32_SFLOAT or
+ * R32_SFLOAT) and output-sized HUD-less and UI colour targets. `fg_depth` (render-sized
+ * R32_SFLOAT) and `fg_motion` (render-sized R16G16_SFLOAT) are filled in the backbuffer-flipped
+ * orientation by mc_dlss_write_motion when fg_consuming_frame is non-zero; on the frame's
+ * post-evaluation call of the two the module records y-inverting blits into `fg_hudless` and
+ * `fg_ui` at output size and tags all four module copies. Engine images are read cleanly and
+ * handed back in the layout they arrived in; no engine velocity companion is carried or tagged.
  * The backbuffer/output chain is present interception rather than a tag, so no output image
  * is carried or tagged here.
  *
- * The tagged formats are fixed to the ones mc_dlss_configure_fg records: the depth must be
- * VK_FORMAT_D32_SFLOAT and both colour buffers VK_FORMAT_R8G8B8A8_UNORM; anything else
- * answers FAIL_InvalidParameter, because the plugin allocates its internal resources against
- * the option-declared formats and a tag naming a different format would disagree with them.
- * The call also answers FAIL_InvalidParameter until mc_dlss_configure_fg has recorded the
- * DLSS-G options for the stored configuration and mc_dlss_acquire_images has created the
+ * The tagged formats are fixed to the ones mc_dlss_configure_fg records: the input depth may be
+ * VK_FORMAT_D32_SFLOAT or VK_FORMAT_R32_SFLOAT and both colour buffers VK_FORMAT_R8G8B8A8_UNORM;
+ * anything else answers FAIL_InvalidParameter, because the plugin allocates its internal
+ * resources against the option-declared formats and a tag naming a different format would
+ * disagree with them. The call also answers FAIL_InvalidParameter until mc_dlss_configure_fg has
+ * DLSS-G options for the stored configuration and mc_dlss_bind_images has bound the
  * module's images at the configured dimensions: the frame's four tags - depth, motion,
  * HUD-less, and UI - always record together, never as a partial set.
  *
@@ -723,7 +748,7 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_prepare_rr(const McDlssRrPrepareInfo* i
  * the same frame: a repeated tag reuses the token rather than advancing the frame, and the
  * frame's evaluation consumes it. Must be called after mc_dlss_bootstrap_streamline,
  * mc_dlss_activate_vulkan_proxies, mc_dlss_configure, mc_dlss_configure_fg, and
- * mc_dlss_acquire_images. Records on and never submits `command_buffer`, like the other
+ * mc_dlss_bind_images. Records on and never submits `command_buffer`, like the other
  * recording calls.
  */
 typedef struct McDlssFgTagInfo {
@@ -737,14 +762,14 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_tag_fg_resources(const McDlssFgTagInfo*
 
 /*
  * The module-owned FG orientation copies, as the FG tag names them: the backbuffer-oriented
- * flipped depth (render-sized D32_SFLOAT), HUD-less and UI colours (output-sized
+ * flipped depth (render-sized R32_SFLOAT), HUD-less and UI colours (output-sized
  * RGBA8_UNORM), and the flipped motion image (render-sized R16G16_SFLOAT) whose y component
  * the motion dispatches negate. The four are created and released with the SR motion and
  * output images, sized from the same configured dimensions, and this is how their handles
  * are observed - the orientation test reads their content back through these handles.
  *
  * Answers FAIL_NotInitialized before mc_dlss_initialize recorded the Vulkan tuple or while
- * mc_dlss_acquire_images has not created the images for the stored configuration, and
+ * mc_dlss_bind_images has not bound the images for the stored configuration, and
  * FAIL_InvalidParameter for any null out pointer. The query performs no GPU work.
  */
 MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_query_fg_images(
@@ -781,7 +806,7 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_query_fg_images(
  * (GENERAL depth and motion, eValidUntilPresent lifetime) until Streamline's present path
  * consumes them. Must be called after mc_dlss_bootstrap_streamline,
  * mc_dlss_activate_vulkan_proxies, mc_dlss_configure, mc_dlss_configure_fg, and
- * mc_dlss_acquire_images.
+ * mc_dlss_bind_images.
  */
 MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_present_handoff(void);
 

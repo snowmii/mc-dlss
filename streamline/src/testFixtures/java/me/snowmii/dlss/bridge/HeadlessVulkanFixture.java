@@ -2,9 +2,11 @@ package me.snowmii.dlss.bridge;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.nio.ShortBuffer;
+import java.util.function.Function;
 import it.unimi.dsi.fastutil.ints.Int2IntArrayMap;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import java.util.ArrayList;
@@ -15,6 +17,11 @@ import java.util.function.BiFunction;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.util.vma.Vma;
+import org.lwjgl.util.vma.VmaAllocationCreateInfo;
+import org.lwjgl.util.vma.VmaAllocationInfo;
+import org.lwjgl.util.vma.VmaAllocatorCreateInfo;
+import org.lwjgl.util.vma.VmaVulkanFunctions;
 import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK12;
@@ -42,11 +49,8 @@ import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkInstance;
 import org.lwjgl.vulkan.VkInstanceCreateInfo;
 import org.lwjgl.vulkan.VkLayerProperties;
-import org.lwjgl.vulkan.VkMemoryAllocateInfo;
-import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
-import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan11Features;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 import org.lwjgl.vulkan.VkQueue;
@@ -59,6 +63,7 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 	private final VkQueue queue;
 	private final VkPhysicalDevice physicalDevice;
 	private final long commandPool;
+	private final long vma;
 	private final int queueFamilyIndex;
 	private final List<Long> allocatedCommandBuffers = new ArrayList<>();
 	private final List<EngineImage> ownedImages = new ArrayList<>();
@@ -243,6 +248,16 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 			}
 			queue = new VkQueue(queueHandle, device);
 
+			VmaAllocatorCreateInfo allocatorInfo = VmaAllocatorCreateInfo.calloc(stack)
+				.instance(instance)
+				.vulkanApiVersion(VK12.VK_API_VERSION_1_2)
+				.device(device)
+				.physicalDevice(physicalDevice)
+				.pVulkanFunctions(VmaVulkanFunctions.calloc(stack).set(instance, device));
+			PointerBuffer allocatorPtr = stack.callocPointer(1);
+			checkVk(Vma.vmaCreateAllocator(allocatorInfo, allocatorPtr), "vmaCreateAllocator");
+			vma = allocatorPtr.get(0);
+
 			VkCommandPoolCreateInfo poolInfo = VkCommandPoolCreateInfo.calloc(stack)
 				.sType$Default()
 				.queueFamilyIndex(queueFamilyIndex);
@@ -262,6 +277,18 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 
 	public long physicalDeviceAddress() {
 		return physicalDevice.address();
+	}
+
+	public VkDevice vkDevice() {
+		return device;
+	}
+
+	public VkPhysicalDevice vkPhysicalDevice() {
+		return physicalDevice;
+	}
+
+	public long vmaAllocator() {
+		return vma;
 	}
 
 	public long queueAddress() {
@@ -316,7 +343,7 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 		return matching;
 	}
 
-	public record EngineImage(long image, long memory, long view, int format, int aspectMask) {
+	public record EngineImage(long image, long allocation, long view, int format, int aspectMask) {
 	}
 
 	public EngineImage createEngineImage(
@@ -341,19 +368,12 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 			imageInfo.extent().set(width, height, 1);
 
 			LongBuffer imagePtr = stack.callocLong(1);
-			checkVk(VK10.vkCreateImage(device, imageInfo, null, imagePtr), "vkCreateImage");
+			PointerBuffer allocationPtr = stack.callocPointer(1);
+			VmaAllocationCreateInfo placement = VmaAllocationCreateInfo.calloc(stack)
+				.usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
+			checkVk(Vma.vmaCreateImage(vma, imageInfo, placement, imagePtr, allocationPtr, null), "vmaCreateImage");
 			long image = imagePtr.get(0);
-
-			VkMemoryRequirements requirements = VkMemoryRequirements.calloc(stack);
-			VK10.vkGetImageMemoryRequirements(device, image, requirements);
-			VkMemoryAllocateInfo allocateInfo = VkMemoryAllocateInfo.calloc(stack)
-				.sType$Default()
-				.allocationSize(requirements.size())
-				.memoryTypeIndex(deviceLocalMemoryType(stack, requirements.memoryTypeBits()));
-			LongBuffer memoryPtr = stack.callocLong(1);
-			checkVk(VK10.vkAllocateMemory(device, allocateInfo, null, memoryPtr), "vkAllocateMemory");
-			long memory = memoryPtr.get(0);
-			checkVk(VK10.vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory");
+			long allocation = allocationPtr.get(0);
 
 			VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
 				.sType$Default()
@@ -364,7 +384,7 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 			LongBuffer viewPtr = stack.callocLong(1);
 			checkVk(VK10.vkCreateImageView(device, viewInfo, null, viewPtr), "vkCreateImageView");
 
-			EngineImage created = new EngineImage(image, memory, viewPtr.get(0), format, aspectMask);
+			EngineImage created = new EngineImage(image, allocation, viewPtr.get(0), format, aspectMask);
 			ownedImages.add(created);
 
 			VkCommandBuffer transition = allocateAndBeginCommandBuffer();
@@ -450,105 +470,124 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 	}
 
 	public float[] readRgba8Image(final long image, final int width, final int height) {
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			final long byteCount = (long)width * height * 4L;
-			VkBufferCreateInfo bufferInfo = VkBufferCreateInfo.calloc(stack)
-				.sType$Default()
-				.size(byteCount)
-				.usage(VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
-				.sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
-			LongBuffer bufferPtr = stack.callocLong(1);
-			checkVk(VK10.vkCreateBuffer(device, bufferInfo, null, bufferPtr), "vkCreateBuffer");
-			long buffer = bufferPtr.get(0);
-
-			VkMemoryRequirements requirements = VkMemoryRequirements.calloc(stack);
-			VK10.vkGetBufferMemoryRequirements(device, buffer, requirements);
-			VkMemoryAllocateInfo allocateInfo = VkMemoryAllocateInfo.calloc(stack)
-				.sType$Default()
-				.allocationSize(requirements.size())
-				.memoryTypeIndex(hostVisibleMemoryType(stack, requirements.memoryTypeBits()));
-			LongBuffer memoryPtr = stack.callocLong(1);
-			checkVk(VK10.vkAllocateMemory(device, allocateInfo, null, memoryPtr), "vkAllocateMemory");
-			long memory = memoryPtr.get(0);
-			checkVk(VK10.vkBindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory");
-
-			VkCommandBuffer copy = allocateAndBeginCommandBuffer();
-			recordColorLayoutTransition(stack, copy, image, VK10.VK_IMAGE_LAYOUT_GENERAL,
-				VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-			VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
-			region.get(0).bufferOffset(0).bufferRowLength(0).bufferImageHeight(0);
-			region.get(0).imageSubresource().set(VK10.VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
-			region.get(0).imageOffset().set(0, 0, 0);
-			region.get(0).imageExtent().set(width, height, 1);
-			VK10.vkCmdCopyImageToBuffer(copy, image, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, region);
-			recordColorLayoutTransition(stack, copy, image, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-				VK10.VK_IMAGE_LAYOUT_GENERAL);
-			endSubmitAndWait(copy);
-
-			PointerBuffer mapped = stack.callocPointer(1);
-			checkVk(VK10.vkMapMemory(device, memory, 0, byteCount, 0, mapped), "vkMapMemory");
-			ByteBuffer bytes = MemoryUtil.memByteBuffer(mapped.get(0), (int)byteCount);
+		return readColorImage(image, width, height, (long)width * height * 4L, bytes -> {
 			float[] values = new float[width * height * 4];
 			for (int index = 0; index < values.length; index++) {
 				values[index] = (bytes.get(index) & 0xFF) / 255.0f;
 			}
-			VK10.vkUnmapMemory(device, memory);
-			VK10.vkDestroyBuffer(device, buffer, null);
-			VK10.vkFreeMemory(device, memory, null);
 			return values;
-		}
+		});
 	}
 
 	public float[] readRg16fImage(final long image, final int width, final int height) {
+		return readColorImage(image, width, height, (long)width * height * 2L * Short.BYTES, bytes -> {
+			ShortBuffer halves = bytes.order(ByteOrder.nativeOrder()).asShortBuffer();
+			float[] values = new float[width * height * 2];
+			for (int index = 0; index < values.length; index++) {
+				values[index] = Float.float16ToFloat(halves.get(index));
+			}
+			return values;
+		});
+	}
+
+	public float[] readR32fImage(final long image, final int width, final int height) {
+		return readColorImage(image, width, height, (long)width * height * Float.BYTES, bytes -> {
+			FloatBuffer floats = bytes.order(ByteOrder.nativeOrder()).asFloatBuffer();
+			float[] values = new float[width * height];
+			floats.get(values);
+			return values;
+		});
+	}
+
+	public void uploadR32fImage(final long image, final int width, final int height, final float[] values) {
+		if (values.length != width * height) {
+			throw new IllegalArgumentException("Expected " + (width * height) + " pixels, got " + values.length);
+		}
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			final long byteCount = (long)width * height * 2L * Short.BYTES;
+			final long byteCount = (long)width * height * Float.BYTES;
+			VkBufferCreateInfo bufferInfo = VkBufferCreateInfo.calloc(stack)
+				.sType$Default()
+				.size(byteCount)
+				.usage(VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+				.sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+			LongBuffer bufferPtr = stack.callocLong(1);
+			PointerBuffer allocationPtr = stack.callocPointer(1);
+			VmaAllocationInfo allocationInfo = VmaAllocationInfo.calloc(stack);
+			checkVk(Vma.vmaCreateBuffer(vma, bufferInfo, uploadPlacement(stack), bufferPtr, allocationPtr,
+				allocationInfo), "vmaCreateBuffer");
+			long buffer = bufferPtr.get(0);
+			long allocation = allocationPtr.get(0);
+
+			MemoryUtil.memByteBuffer(allocationInfo.pMappedData(), (int)byteCount)
+				.order(ByteOrder.nativeOrder())
+				.asFloatBuffer()
+				.put(values);
+
+			VkCommandBuffer copy = allocateAndBeginCommandBuffer();
+			recordColorLayoutTransition(stack, copy, image, VK10.VK_IMAGE_LAYOUT_GENERAL,
+				VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+			VkBufferImageCopy.Buffer region = colorBufferImageCopy(stack, width, height);
+			VK10.vkCmdCopyBufferToImage(copy, buffer, image, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+			recordColorLayoutTransition(stack, copy, image, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+				VK10.VK_IMAGE_LAYOUT_GENERAL);
+			endSubmitAndWait(copy);
+			Vma.vmaDestroyBuffer(vma, buffer, allocation);
+		}
+	}
+
+	private float[] readColorImage(
+		final long image,
+		final int width,
+		final int height,
+		final long byteCount,
+		final Function<ByteBuffer, float[]> decoder
+	) {
+		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkBufferCreateInfo bufferInfo = VkBufferCreateInfo.calloc(stack)
 				.sType$Default()
 				.size(byteCount)
 				.usage(VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
 				.sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
 			LongBuffer bufferPtr = stack.callocLong(1);
-			checkVk(VK10.vkCreateBuffer(device, bufferInfo, null, bufferPtr), "vkCreateBuffer");
+			PointerBuffer allocationPtr = stack.callocPointer(1);
+			VmaAllocationInfo allocationInfo = VmaAllocationInfo.calloc(stack);
+			checkVk(Vma.vmaCreateBuffer(vma, bufferInfo, readbackPlacement(stack), bufferPtr, allocationPtr,
+				allocationInfo), "vmaCreateBuffer");
 			long buffer = bufferPtr.get(0);
-
-			VkMemoryRequirements requirements = VkMemoryRequirements.calloc(stack);
-			VK10.vkGetBufferMemoryRequirements(device, buffer, requirements);
-			VkMemoryAllocateInfo allocateInfo = VkMemoryAllocateInfo.calloc(stack)
-				.sType$Default()
-				.allocationSize(requirements.size())
-				.memoryTypeIndex(hostVisibleMemoryType(stack, requirements.memoryTypeBits()));
-			LongBuffer memoryPtr = stack.callocLong(1);
-			checkVk(VK10.vkAllocateMemory(device, allocateInfo, null, memoryPtr), "vkAllocateMemory");
-			long memory = memoryPtr.get(0);
-			checkVk(VK10.vkBindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory");
+			long allocation = allocationPtr.get(0);
 
 			VkCommandBuffer copy = allocateAndBeginCommandBuffer();
 			recordColorLayoutTransition(stack, copy, image, VK10.VK_IMAGE_LAYOUT_GENERAL,
 				VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-			VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
-			region.get(0).bufferOffset(0).bufferRowLength(0).bufferImageHeight(0);
-			region.get(0).imageSubresource().set(VK10.VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
-			region.get(0).imageOffset().set(0, 0, 0);
-			region.get(0).imageExtent().set(width, height, 1);
+			VkBufferImageCopy.Buffer region = colorBufferImageCopy(stack, width, height);
 			VK10.vkCmdCopyImageToBuffer(copy, image, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, region);
 			recordColorLayoutTransition(stack, copy, image, VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 				VK10.VK_IMAGE_LAYOUT_GENERAL);
 			endSubmitAndWait(copy);
 
-			PointerBuffer mapped = stack.callocPointer(1);
-			checkVk(VK10.vkMapMemory(device, memory, 0, byteCount, 0, mapped), "vkMapMemory");
-			ShortBuffer halves = MemoryUtil.memByteBuffer(mapped.get(0), (int)byteCount)
-				.order(ByteOrder.nativeOrder())
-				.asShortBuffer();
-			float[] values = new float[width * height * 2];
-			for (int index = 0; index < values.length; index++) {
-				values[index] = Float.float16ToFloat(halves.get(index));
-			}
-			VK10.vkUnmapMemory(device, memory);
-			VK10.vkDestroyBuffer(device, buffer, null);
-			VK10.vkFreeMemory(device, memory, null);
+			float[] values = decoder.apply(MemoryUtil.memByteBuffer(allocationInfo.pMappedData(), (int)byteCount));
+			Vma.vmaDestroyBuffer(vma, buffer, allocation);
 			return values;
 		}
+	}
+
+	private static VkBufferImageCopy.Buffer colorBufferImageCopy(
+		final MemoryStack stack,
+		final int width,
+		final int height
+	) {
+		VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
+		region.get(0).bufferOffset(0).bufferRowLength(0).bufferImageHeight(0);
+		region.get(0).imageSubresource().set(VK10.VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
+		region.get(0).imageOffset().set(0, 0, 0);
+		region.get(0).imageExtent().set(width, height, 1);
+		return region;
+	}
+
+	private static VmaAllocationCreateInfo uploadPlacement(final MemoryStack stack) {
+		return VmaAllocationCreateInfo.calloc(stack)
+			.usage(Vma.VMA_MEMORY_USAGE_AUTO)
+			.flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
 	}
 
 	private void recordColorLayoutTransition(
@@ -579,20 +618,6 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 		);
 	}
 
-	private int hostVisibleMemoryType(final MemoryStack stack, final int typeBits) {
-		VkPhysicalDeviceMemoryProperties properties = VkPhysicalDeviceMemoryProperties.calloc(stack);
-		VK10.vkGetPhysicalDeviceMemoryProperties(physicalDevice, properties);
-		int required = VK10.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK10.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-		for (int i = 0; i < properties.memoryTypeCount(); i++) {
-			boolean allowed = (typeBits & (1 << i)) != 0;
-			int flags = properties.memoryTypes(i).propertyFlags();
-			if (allowed && (flags & required) == required) {
-				return i;
-			}
-		}
-		throw new IllegalStateException("No host-visible coherent memory type for typeBits " + typeBits);
-	}
-
 	public void endSubmitAndWait(final VkCommandBuffer commandBuffer) {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			checkVk(VK10.vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer");
@@ -612,19 +637,6 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 			);
 			VK10.vkDestroyFence(device, fence, null);
 		}
-	}
-
-	private int deviceLocalMemoryType(final MemoryStack stack, final int typeBits) {
-		VkPhysicalDeviceMemoryProperties properties = VkPhysicalDeviceMemoryProperties.calloc(stack);
-		VK10.vkGetPhysicalDeviceMemoryProperties(physicalDevice, properties);
-		for (int i = 0; i < properties.memoryTypeCount(); i++) {
-			boolean allowed = (typeBits & (1 << i)) != 0;
-			int flags = properties.memoryTypes(i).propertyFlags();
-			if (allowed && (flags & VK10.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) {
-				return i;
-			}
-		}
-		throw new IllegalStateException("No device-local memory type for typeBits " + typeBits);
 	}
 
 	private static boolean hasInstanceLayer(final MemoryStack stack, final String layer) {
@@ -664,8 +676,7 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			for (EngineImage owned : ownedImages) {
 				VK10.vkDestroyImageView(device, owned.view(), null);
-				VK10.vkDestroyImage(device, owned.image(), null);
-				VK10.vkFreeMemory(device, owned.memory(), null);
+				Vma.vmaDestroyImage(vma, owned.image(), owned.allocation());
 			}
 			if (!allocatedCommandBuffers.isEmpty()) {
 				PointerBuffer buffers = stack.callocPointer(allocatedCommandBuffers.size());
@@ -675,6 +686,7 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 				VK10.vkFreeCommandBuffers(device, commandPool, buffers);
 			}
 			VK10.vkDestroyCommandPool(device, commandPool, null);
+			Vma.vmaDestroyAllocator(vma);
 			VK10.vkDestroyDevice(device, null);
 			if (validationMessenger != VK10.VK_NULL_HANDLE) {
 				EXTDebugUtils.vkDestroyDebugUtilsMessengerEXT(instance, validationMessenger, null);
@@ -690,6 +702,12 @@ public final class HeadlessVulkanFixture implements AutoCloseable {
 		if (result != VK10.VK_SUCCESS) {
 			throw new IllegalStateException(call + " failed with VkResult " + result);
 		}
+	}
+
+	private static VmaAllocationCreateInfo readbackPlacement(final MemoryStack stack) {
+		return VmaAllocationCreateInfo.calloc(stack)
+			.usage(Vma.VMA_MEMORY_USAGE_AUTO)
+			.flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
 	}
 
 	private static final String VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";

@@ -1,6 +1,8 @@
 package me.snowmii.streamline;
 
 import me.snowmii.dlss.api.ImageBinding;
+import me.snowmii.dlss.vk.VulkanContext;
+import me.snowmii.dlss.vk.VulkanContextRegistry;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -178,6 +180,30 @@ public final class Native implements AutoCloseable, StreamlineSession {
 	private static final VarHandle IMAGE_IMAGE = field(IMAGE_LAYOUT, "image");
 	private static final VarHandle IMAGE_FORMAT = field(IMAGE_LAYOUT, "format");
 
+	private static final String[] RESOURCE_IMAGES = {
+		"motion", "output", "rr_output", "fg_depth", "fg_hudless", "fg_ui", "fg_motion",
+	};
+	private static final StructLayout RESOURCES_LAYOUT = MemoryLayout.structLayout(
+		IMAGE_LAYOUT.withName(RESOURCE_IMAGES[0]),
+		IMAGE_LAYOUT.withName(RESOURCE_IMAGES[1]),
+		IMAGE_LAYOUT.withName(RESOURCE_IMAGES[2]),
+		IMAGE_LAYOUT.withName(RESOURCE_IMAGES[3]),
+		IMAGE_LAYOUT.withName(RESOURCE_IMAGES[4]),
+		IMAGE_LAYOUT.withName(RESOURCE_IMAGES[5]),
+		IMAGE_LAYOUT.withName(RESOURCE_IMAGES[6]),
+		JAVA_LONG.withName("probe_buffer"),
+		ValueLayout.ADDRESS.withName("probe_mapped"),
+		JAVA_LONG.withName("probe_bytes")
+	).withName("McDlssEvaluationResources");
+	private static final VarHandle RESOURCES_PROBE_BUFFER = field(RESOURCES_LAYOUT, "probe_buffer");
+	private static final VarHandle RESOURCES_PROBE_MAPPED = field(RESOURCES_LAYOUT, "probe_mapped");
+	private static final VarHandle RESOURCES_PROBE_BYTES = field(RESOURCES_LAYOUT, "probe_bytes");
+
+	/** The images the native module currently borrows; its state is process-wide, so this is too. */
+	private static EvaluationResources boundResources;
+	private static Dimensions configuredOutput;
+	private static Dimensions configuredRender;
+
 	private static final VarHandle PRESENT_COMMAND_BUFFER = field(PRESENT_LAYOUT, "command_buffer");
 	private static final VarHandle PRESENT_IMAGE = field(PRESENT_LAYOUT, "image");
 	private static final VarHandle PRESENT_WIDTH = field(PRESENT_LAYOUT, "width");
@@ -270,7 +296,7 @@ public final class Native implements AutoCloseable, StreamlineSession {
 	private final MethodHandle setReflexMode;
 	private final MethodHandle queryReflexState;
 	private final MethodHandle queryFgVsyncSupport;
-	private final MethodHandle acquireImages;
+	private final MethodHandle bindImages;
 	private final MethodHandle releaseImages;
 	private final MethodHandle waitDeviceIdle;
 	private final MethodHandle queryFrameTimings;
@@ -444,15 +470,7 @@ public final class Native implements AutoCloseable, StreamlineSession {
 			"mc_dlss_query_fg_vsync_support",
 			FunctionDescriptor.of(JAVA_INT, ValueLayout.ADDRESS)
 		);
-		this.acquireImages = bind(
-			lookup,
-			"mc_dlss_acquire_images",
-			FunctionDescriptor.of(
-				JAVA_INT,
-				ValueLayout.ADDRESS,
-				ValueLayout.ADDRESS
-			)
-		);
+		this.bindImages = bind(lookup, "mc_dlss_bind_images", FunctionDescriptor.of(JAVA_INT, ValueLayout.ADDRESS));
 		this.releaseImages = bind(lookup, "mc_dlss_release_images", FunctionDescriptor.of(JAVA_INT));
 		this.waitDeviceIdle = bind(lookup, "mc_dlss_wait_device_idle", FunctionDescriptor.of(JAVA_INT));
 		this.queryFrameTimings = bind(
@@ -593,6 +611,8 @@ public final class Native implements AutoCloseable, StreamlineSession {
 			return (int)this.shutdownStreamline.invokeExact();
 		} catch (Throwable error) {
 			throw nativeError("shutdown-streamline", error);
+		} finally {
+			freeReleasedImages();
 		}
 	}
 
@@ -989,7 +1009,7 @@ public final class Native implements AutoCloseable, StreamlineSession {
 		final int renderPreset
 	) {
 		try {
-			return (int)this.configureSuperResolution.invokeExact(
+			final int result = (int)this.configureSuperResolution.invokeExact(
 				outputWidth,
 				outputHeight,
 				renderWidth,
@@ -997,6 +1017,13 @@ public final class Native implements AutoCloseable, StreamlineSession {
 				qualityMode,
 				renderPreset
 			);
+			if (result == SUCCESS) {
+				synchronized (Native.class) {
+					configuredOutput = new Dimensions(outputWidth, outputHeight);
+					configuredRender = new Dimensions(renderWidth, renderHeight);
+				}
+			}
+			return result;
 		} catch (Throwable error) {
 			throw nativeError("configure", error);
 		}
@@ -1055,18 +1082,56 @@ public final class Native implements AutoCloseable, StreamlineSession {
 
 	@Override
 	public EvaluationImages acquireImages() {
-		try (Arena callArena = Arena.ofConfined()) {
-			final MemorySegment motion = callArena.allocate(IMAGE_LAYOUT);
-			final MemorySegment output = callArena.allocate(IMAGE_LAYOUT);
-			final int result = (int)this.acquireImages.invokeExact(motion, output);
+		synchronized (Native.class) {
+			if (boundResources != null && boundResources.matches(configuredOutput, configuredRender)) {
+				return boundResources.evaluationImages();
+			}
+			if (configuredOutput == null) {
+				throw new StreamlineException("acquire-images", new IllegalStateException("configure has not succeeded"));
+			}
+			if (boundResources != null) {
+				releaseImages();
+			}
+			final VulkanContext context = VulkanContextRegistry.getCurrent();
+			if (context == null) {
+				throw new StreamlineException("acquire-images", new IllegalStateException("no Vulkan context registered"));
+			}
+			final EvaluationResources resources = EvaluationResources.allocate(
+				context.requireVkDevice(), context.requireVmaAllocator(), configuredOutput, configuredRender);
+			final int result;
+			try (Arena callArena = Arena.ofConfined()) {
+				final MemorySegment struct = callArena.allocate(RESOURCES_LAYOUT);
+				final List<ImageBinding> bindings = resources.bindings();
+				for (int index = 0; index < RESOURCE_IMAGES.length; index++) {
+					final MemorySegment image = struct.asSlice(
+						RESOURCES_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement(RESOURCE_IMAGES[index])),
+						IMAGE_LAYOUT);
+					writeImage(image, IMAGE_VIEW, IMAGE_IMAGE, IMAGE_FORMAT, bindings.get(index));
+				}
+				RESOURCES_PROBE_BUFFER.set(struct, 0L, resources.probeBuffer());
+				RESOURCES_PROBE_MAPPED.set(struct, 0L, resources.probeMapped());
+				RESOURCES_PROBE_BYTES.set(struct, 0L, EvaluationResources.MOTION_PROBE_BYTES);
+				result = (int)this.bindImages.invokeExact(struct);
+			} catch (Throwable error) {
+				resources.destroy();
+				throw nativeError("acquire-images", error);
+			}
 			if (result != SUCCESS) {
+				resources.destroy();
 				throw new StreamlineException("acquire-images", result);
 			}
-			return new EvaluationImages(readImage(motion), readImage(output));
-		} catch (StreamlineException error) {
-			throw error;
-		} catch (Throwable error) {
-			throw nativeError("acquire-images", error);
+			boundResources = resources;
+			return resources.evaluationImages();
+		}
+	}
+
+	/** Frees the borrowed images once a native call that forgets them (after a device wait) has returned. */
+	private static void freeReleasedImages() {
+		synchronized (Native.class) {
+			if (boundResources != null) {
+				boundResources.destroy();
+				boundResources = null;
+			}
 		}
 	}
 
@@ -1096,6 +1161,8 @@ public final class Native implements AutoCloseable, StreamlineSession {
 			return (int)this.releaseImages.invokeExact();
 		} catch (Throwable error) {
 			throw nativeError("release-images", error);
+		} finally {
+			freeReleasedImages();
 		}
 	}
 
@@ -1542,6 +1609,8 @@ public final class Native implements AutoCloseable, StreamlineSession {
 			return (int)this.reset.invokeExact();
 		} catch (Throwable error) {
 			throw nativeError("reset", error);
+		} finally {
+			freeReleasedImages();
 		}
 	}
 
@@ -1553,6 +1622,7 @@ public final class Native implements AutoCloseable, StreamlineSession {
 
 		try {
 			final int result = (int)this.close.invokeExact();
+			freeReleasedImages();
 			if (result != SUCCESS) {
 				throw new StreamlineException("close", result);
 			}

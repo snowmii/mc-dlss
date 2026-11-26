@@ -9,7 +9,7 @@ constexpr uint32_t kMotionSpirV[] =
 #include "mc_dlss_motion.spv.h"
     ;
 
-constexpr uint32_t kMaxDispatchBindings = 4;
+constexpr uint32_t kMaxDispatchBindings = 5;
 
 struct DlssMotionPushConstants {
     float reprojection[16];
@@ -22,96 +22,20 @@ struct DlssMotionPushConstants {
 constexpr VkDescriptorType kMotionBindingTypes[] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                                     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                                                     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                                                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+                                                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                                    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
 
 constexpr uint32_t kMotionProbeRing = 3;
 constexpr VkDeviceSize kMotionProbeBytes = kMotionProbeRing * 4 * sizeof(float);
+static_assert(kMotionProbeBytes == MC_DLSS_MOTION_PROBE_BYTES);
 
 struct MotionProbeBuffer {
     VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
     float* mapped = nullptr;
     uint32_t records = 0;
 };
 
 MotionProbeBuffer g_probe;
-
-bool find_host_memory_type(const uint32_t typeBits, uint32_t* index) noexcept {
-    VkPhysicalDeviceMemoryProperties memoryProperties{};
-    vkGetPhysicalDeviceMemoryProperties(g_state.physicalDevice, &memoryProperties);
-    for (uint32_t candidate = 0; candidate < memoryProperties.memoryTypeCount; ++candidate) {
-        const bool allowed = (typeBits & (1u << candidate)) != 0;
-        const VkMemoryPropertyFlags flags = memoryProperties.memoryTypes[candidate].propertyFlags;
-        if (allowed &&
-            (flags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
-                (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
-            *index = candidate;
-            return true;
-        }
-    }
-    return false;
-}
-
-void destroy_probe() noexcept {
-    if (g_state.device != VK_NULL_HANDLE) {
-        if (g_probe.mapped != nullptr) {
-            vkUnmapMemory(g_state.device, g_probe.memory);
-        }
-        if (g_probe.buffer != VK_NULL_HANDLE) {
-            vkDestroyBuffer(g_state.device, g_probe.buffer, nullptr);
-        }
-        if (g_probe.memory != VK_NULL_HANDLE) {
-            vkFreeMemory(g_state.device, g_probe.memory, nullptr);
-        }
-    }
-    g_probe = MotionProbeBuffer{};
-}
-
-int32_t ensure_probe() noexcept {
-    if (g_probe.buffer != VK_NULL_HANDLE) {
-        return kSuccess;
-    }
-    VkBufferCreateInfo bufferInfo{};
-    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    bufferInfo.size = kMotionProbeBytes;
-    bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    VkBuffer buffer = VK_NULL_HANDLE;
-    if (vkCreateBuffer(g_state.device, &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
-        return kFailure;
-    }
-    g_probe.buffer = buffer;
-
-    VkMemoryRequirements requirements{};
-    vkGetBufferMemoryRequirements(g_state.device, buffer, &requirements);
-    uint32_t memoryTypeIndex = 0;
-    if (!find_host_memory_type(requirements.memoryTypeBits, &memoryTypeIndex)) {
-        destroy_probe();
-        return kFailure;
-    }
-    VkMemoryAllocateInfo allocateInfo{};
-    allocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocateInfo.allocationSize = requirements.size;
-    allocateInfo.memoryTypeIndex = memoryTypeIndex;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    if (vkAllocateMemory(g_state.device, &allocateInfo, nullptr, &memory) != VK_SUCCESS) {
-        destroy_probe();
-        return kFailure;
-    }
-    g_probe.memory = memory;
-    if (vkBindBufferMemory(g_state.device, buffer, memory, 0) != VK_SUCCESS) {
-        destroy_probe();
-        return kFailure;
-    }
-    void* mapped = nullptr;
-    if (vkMapMemory(g_state.device, memory, 0, kMotionProbeBytes, 0, &mapped) != VK_SUCCESS) {
-        destroy_probe();
-        return kFailure;
-    }
-    g_probe.mapped = static_cast<float*>(mapped);
-    std::memset(g_probe.mapped, 0, kMotionProbeBytes);
-    return kSuccess;
-}
 
 void write_probe_binding(VkWriteDescriptorSet& write, VkDescriptorSet set, const uint32_t binding,
                          VkDescriptorBufferInfo& info) noexcept {
@@ -152,7 +76,8 @@ VkDescriptorSet bind_motion_descriptors(const uint64_t depthView) noexcept {
     DlssMotionPass& pass = g_state.motionPass;
     const uint64_t motionView = to_uint64(g_state.motionImage.view);
     const uint64_t flippedView = to_uint64(g_state.fgMotionImage.view);
-    const uint64_t views[] = {depthView, motionView, flippedView, 0};
+    const uint64_t flippedDepthView = to_uint64(g_state.fgDepthImage.view);
+    const uint64_t views[] = {depthView, motionView, flippedView, 0, flippedDepthView};
     for (uint32_t i = 0; i < kMotionDescriptorRing; ++i) {
         if (std::memcmp(pass.boundViews[i], views, sizeof(views)) == 0) return pass.sets[i];
     }
@@ -170,8 +95,11 @@ VkDescriptorSet bind_motion_descriptors(const uint64_t depthView) noexcept {
     VkDescriptorImageInfo flippedInfo{};
     flippedInfo.imageView = g_state.fgMotionImage.view;
     flippedInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkDescriptorImageInfo flippedDepthInfo{};
+    flippedDepthInfo.imageView = g_state.fgDepthImage.view;
+    flippedDepthInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 
-    VkWriteDescriptorSet writes[4]{};
+    VkWriteDescriptorSet writes[5]{};
     writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[0].dstSet = set;
     writes[0].dstBinding = 0;
@@ -192,7 +120,13 @@ VkDescriptorSet bind_motion_descriptors(const uint64_t depthView) noexcept {
     writes[2].pImageInfo = &flippedInfo;
     VkDescriptorBufferInfo probeInfo{};
     write_probe_binding(writes[3], set, 3, probeInfo);
-    vkUpdateDescriptorSets(g_state.device, 4, writes, 0, nullptr);
+    writes[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[4].dstSet = set;
+    writes[4].dstBinding = 4;
+    writes[4].descriptorCount = 1;
+    writes[4].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    writes[4].pImageInfo = &flippedDepthInfo;
+    vkUpdateDescriptorSets(g_state.device, 5, writes, 0, nullptr);
 
     std::memcpy(pass.boundViews[slot], views, sizeof(views));
     pass.nextSet = (slot + 1) % kMotionDescriptorRing;
@@ -361,6 +295,21 @@ int32_t create_dispatch_pass(DlssMotionPass& pass, const uint32_t* spirv, const 
 
 }
 
+bool bind_motion_probe(const uint64_t buffer, void* const mapped, const uint64_t bytes) noexcept {
+    if (buffer == 0 || mapped == nullptr || bytes < kMotionProbeBytes) {
+        return false;
+    }
+    g_probe = MotionProbeBuffer{};
+    g_probe.buffer = from_uint64<VkBuffer>(buffer);
+    g_probe.mapped = static_cast<float*>(mapped);
+    std::memset(g_probe.mapped, 0, kMotionProbeBytes);
+    return true;
+}
+
+void release_motion_probe() noexcept {
+    g_probe = MotionProbeBuffer{};
+}
+
 void invalidate_motion_bindings() noexcept {
     std::memset(g_state.motionPass.boundViews, 0, sizeof(g_state.motionPass.boundViews));
 }
@@ -370,13 +319,11 @@ void destroy_motion_pass() noexcept {
         wait_device_idle();
     }
     destroy_dispatch_pass(g_state.motionPass);
-    destroy_probe();
 }
 
 int32_t create_motion_pass() noexcept {
-    const int32_t probeResult = ensure_probe();
-    if (probeResult != kSuccess) {
-        return probeResult;
+    if (g_probe.buffer == VK_NULL_HANDLE) {
+        return kNotInitialized;
     }
     return create_dispatch_pass(g_state.motionPass, kMotionSpirV, sizeof(kMotionSpirV),
                                 sizeof(DlssMotionPushConstants), kMotionBindingTypes,
@@ -392,22 +339,26 @@ int32_t record_motion(const McDlssMotionInfo& info) noexcept {
 
     const VkCommandBuffer recordingBuffer = from_uint64<VkCommandBuffer>(info.command_buffer);
     const VkImageSubresourceRange depthRange = depth_range_of(info.depth);
-    const VkImageSubresourceRange motionRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    const VkImageSubresourceRange colorRange = image_range_of(false);
     const VkImageLayout depthEntryLayout = current_layout_of(info.depth.image);
 
-    ImageTransitionDesc preMotionDescs[3];
+    ImageTransitionDesc preMotionDescs[4];
     uint32_t preCount = 0;
     preMotionDescs[preCount++] = {from_uint64<VkImage>(info.depth.image), depthRange, depthEntryLayout, kDlssInputLayout,
          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
          VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
-    preMotionDescs[preCount++] = {g_state.motionImage.image, motionRange, g_state.motionImage.layout, VK_IMAGE_LAYOUT_GENERAL,
+    preMotionDescs[preCount++] = {g_state.motionImage.image, colorRange, g_state.motionImage.layout, VK_IMAGE_LAYOUT_GENERAL,
          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
          VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_WRITE_BIT};
     if (info.fg_consuming_frame != 0) {
-        preMotionDescs[preCount++] = {g_state.fgMotionImage.image, motionRange, g_state.fgMotionImage.layout, VK_IMAGE_LAYOUT_GENERAL,
+        preMotionDescs[preCount++] = {g_state.fgMotionImage.image, colorRange, g_state.fgMotionImage.layout, VK_IMAGE_LAYOUT_GENERAL,
              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
              VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_WRITE_BIT};
         g_state.fgMotionImage.layout = VK_IMAGE_LAYOUT_GENERAL;
+        preMotionDescs[preCount++] = {g_state.fgDepthImage.image, colorRange, g_state.fgDepthImage.layout, VK_IMAGE_LAYOUT_GENERAL,
+             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+             VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_WRITE_BIT};
+        g_state.fgDepthImage.layout = VK_IMAGE_LAYOUT_GENERAL;
     }
     record_batched_transitions(recordingBuffer, preMotionDescs, preCount);
     g_state.motionImage.layout = VK_IMAGE_LAYOUT_GENERAL;
@@ -427,13 +378,16 @@ int32_t record_motion(const McDlssMotionInfo& info) noexcept {
     vkCmdDispatch(recordingBuffer, motion_workgroup_count(info.render_width),
                   motion_workgroup_count(info.render_height), 1);
 
-    ImageTransitionDesc postMotionDescs[3];
+    ImageTransitionDesc postMotionDescs[4];
     uint32_t postCount = 0;
-    postMotionDescs[postCount++] = {g_state.motionImage.image, motionRange, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+    postMotionDescs[postCount++] = {g_state.motionImage.image, colorRange, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
          VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
     if (info.fg_consuming_frame != 0) {
-        postMotionDescs[postCount++] = {g_state.fgMotionImage.image, motionRange, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+        postMotionDescs[postCount++] = {g_state.fgMotionImage.image, colorRange, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+             VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+        postMotionDescs[postCount++] = {g_state.fgDepthImage.image, colorRange, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
              VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
     }

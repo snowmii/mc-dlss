@@ -82,3 +82,11 @@ TEST_CASE("virtual RR depth uses a color aspect while raster depth keeps its dep
     CHECK(depth_range_of(image).aspectMask == VK_IMAGE_ASPECT_COLOR_BIT);
     CHECK(depth_range_of(image).levelCount == 1);
 }
+
+TEST_CASE("valid_fg_depth_format accepts raster D32_SFLOAT and ray-traced R32_SFLOAT only") {
+    CHECK(valid_fg_depth_format(VK_FORMAT_D32_SFLOAT));
+    CHECK(valid_fg_depth_format(VK_FORMAT_R32_SFLOAT));
+    CHECK_FALSE(valid_fg_depth_format(VK_FORMAT_UNDEFINED));
+    CHECK_FALSE(valid_fg_depth_format(VK_FORMAT_D24_UNORM_S8_UINT));
+    CHECK_FALSE(valid_fg_depth_format(VK_FORMAT_R16_SFLOAT));
+}

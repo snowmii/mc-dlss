@@ -121,17 +121,20 @@ class FrameEvaluation(
 	): Boolean = timed(buffer, "g-dlss-total") {
 		val scene = frame.scene
 		val fg = frame.fg
-		val motionScene = if (fg == null && frame.rr?.depth != null) scene.copy(depth = frame.rr.depth) else scene
+		val motionScene = if (frame.rr?.depth != null) scene.copy(depth = frame.rr.depth) else scene
 		val handle = buffer.address()
 		timed(buffer, "g-dlss-motion") {
 			recordMotion(handle, motionScene, frame.motion, fg != null)
-		} && (fg == null || timed(buffer, "g-dlss-fg-start") { recordFrameGenerationStart(handle, scene, fg) }) &&
+		} && (fg == null || timed(buffer, "g-dlss-fg-start") { recordFrameGenerationStart(handle, motionScene, fg) }) &&
 			timed(buffer, if (frame.rr != null) "g-dlss-rr" else "g-dlss-sr") {
 				recordSuperResolution(buffer, frame, motionScene.depth)
 			} && (destinationImage == NO_DESTINATION || timed(buffer, "g-dlss-output-copy") {
 				val reflection = if (previousEvaluationUsedRr == true) frame.rr?.reflection else null
 				copyDlssOutput(buffer, destinationImage, reflection, destination, destinationImageUsage)
-			}) && (fg == null || timed(buffer, "g-dlss-fg-end") { recordFrameGenerationEnd(handle, scene, fg) })
+			}) && (fg == null || timed(buffer, "g-dlss-fg-end") {
+				recordDepthMotion(handle, frame, if (previousEvaluationUsedRr == true) motionScene.depth else scene.depth,
+					motionScene.depth) && recordFrameGenerationEnd(handle, motionScene, fg)
+			})
 	}
 
 	fun sampleTimings(): FrameTimings? = adapter.frameTimings()
@@ -181,7 +184,7 @@ class FrameEvaluation(
 			return useRr && recordSuperResolutionSrOnly(handle, frame, depth, externalReset)
 		}
 		val succeeded = recordEvaluation(handle, frame, color, depth, useRr, externalReset)
-		val restored = frame.fg == null || recordDepthMotion(handle, frame, depth, scene.depth)
+		val restored = frame.fg == null || recordDepthMotion(handle, frame, depth, initialMotionDepth)
 		return succeeded && restored
 	}
 

@@ -57,7 +57,7 @@ object RayReconstruction {
 /**
  * One frame of RR guide bindings. [noisyColor] is ScalingInputColor (HDR).
  * [depth] optionally replaces device depth for virtual mirror surfaces. mc-dlss reconstructs
- * camera motion from the same depth; object velocities and frame-generation depth stay unchanged.
+ * camera motion and frame-generation depth from the same depth; object velocities stay unchanged.
  */
 data class RayReconstructionGuides(
 	val noisyColor: ImageBinding,

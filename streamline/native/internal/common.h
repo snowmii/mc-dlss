@@ -21,6 +21,7 @@ constexpr int32_t kNotInitialized = static_cast<int32_t>(NVSDK_NGX_Result_FAIL_N
 constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16_SFLOAT;
 constexpr VkFormat kOutputFormat = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkFormat kRrOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+constexpr VkFormat kFgDepthFormat = VK_FORMAT_R32_SFLOAT;
 
 constexpr VkImageLayout kEngineRestingLayout = VK_IMAGE_LAYOUT_GENERAL;
 // DLSS requires its inputs in a read state ("Sample Image") and its output in a storage
@@ -53,6 +54,8 @@ bool valid_dimensions(uint32_t outputWidth, uint32_t outputHeight, uint32_t rend
                       uint32_t renderHeight) noexcept;
 
 bool valid_image(const McDlssImage& image) noexcept;
+
+bool valid_fg_depth_format(uint32_t format) noexcept;
 
 bool valid_rr_bias_current_color(const McDlssImage& image) noexcept;
 

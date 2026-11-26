@@ -8,6 +8,7 @@ layout(set = 0, binding = 2, rg16f) uniform writeonly image2D flippedMotionImage
 layout(set = 0, binding = 3, std430) buffer MotionProbe {
 	vec4 samples[3];
 } probe;
+layout(set = 0, binding = 4, r32f) uniform writeonly image2D flippedDepthImage;
 
 layout(push_constant) uniform MotionPushConstants {
 	mat4 reprojection;
@@ -29,8 +30,9 @@ void main() {
 	vec2 motion = invalid ? vec2(0.0) : previous.xy / previous.w - ndc;
 	imageStore(motionImage, pixel, vec4(motion, 0.0, 0.0));
 	if (constants.fgConsumingFrame != 0) {
-		imageStore(flippedMotionImage, ivec2(pixel.x, constants.renderSize.y - 1 - pixel.y),
-			vec4(motion.x, -motion.y, 0.0, 0.0));
+		ivec2 flippedPixel = ivec2(pixel.x, constants.renderSize.y - 1 - pixel.y);
+		imageStore(flippedMotionImage, flippedPixel, vec4(motion.x, -motion.y, 0.0, 0.0));
+		imageStore(flippedDepthImage, flippedPixel, vec4(depth, 0.0, 0.0, 0.0));
 	}
 	if (pixel.x == constants.renderSize.x / 2 && pixel.y == constants.renderSize.y / 2) {
 		probe.samples[constants.probeSlot] = vec4(motion, depth, 1.0);

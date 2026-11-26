@@ -33,6 +33,7 @@ enum class DlssNativeStage(val wireName: String) {
 	WAIT_FG_INPUTS("wait-fg-inputs"),
 	WRITE_MOTION("write-motion"),
 	TAG("tag-sr-resources"),
+	TAG_FG("tag-fg-resources"),
 	EVALUATE("evaluate"),
 	PRESENT_HANDOFF("present-handoff"),
 	PRESENT_OUTPUT("present-output"),

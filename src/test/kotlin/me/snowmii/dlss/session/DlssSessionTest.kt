@@ -16,6 +16,7 @@ import me.snowmii.streamline.StreamlineException
 import me.snowmii.dlss.api.ImageBinding
 import me.snowmii.streamline.EvaluationRequest
 import me.snowmii.streamline.EvaluationImages
+import me.snowmii.streamline.FgTagRequest
 import me.snowmii.streamline.FrameTimings
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -170,6 +171,7 @@ class DlssSessionTest {
 		private val evaluateResult: Int = 1,
 		private val acquireImagesResult: Int? = null,
 		private val releaseImagesResult: Int = 1,
+		private val tagFgResult: Int = 1,
 	) : StreamlineSessionTestDouble() {
 		var initializeCalls = 0
 		var queryCalls = 0
@@ -178,6 +180,7 @@ class DlssSessionTest {
 		var acquireImageCalls = 0
 		var releaseImageCalls = 0
 		var writeMotionCalls = 0
+		var tagFgCalls = 0
 		var presentOutputCalls = 0
 		var lastEvaluation: EvaluationRequest? = null
 		override fun initialize(
@@ -234,6 +237,11 @@ class DlssSessionTest {
 		override fun writeMotion(request: MotionRequest): Int {
 			writeMotionCalls++
 			return StreamlineSession.SUCCESS_RESULT
+		}
+
+		override fun tagFrameGenerationResources(request: FgTagRequest): Int {
+			tagFgCalls++
+			return tagFgResult
 		}
 
 		override fun presentOutput(target: PresentTarget): Int {
@@ -298,6 +306,17 @@ class DlssSessionTest {
 				{ it.configureCalls },
 				DlssNativeFailure(DlssNativeStage.CONFIGURE, 31),
 				"DLSS fallback latched: stage=configure result=0x0000001F",
+			),
+			FailureCase(
+				"tag-fg-resources",
+				{ FakeNative(tagFgResult = 0xBAD00005.toInt()) },
+				{
+					it.initialize(1L, 2L, 3L, SDK, DATA)
+					it.tagFgResources(FgTagRequest())
+				},
+				{ it.tagFgCalls },
+				DlssNativeFailure(DlssNativeStage.TAG_FG, 0xBAD00005.toInt()),
+				"DLSS fallback latched: stage=tag-fg-resources result=0xBAD00005",
 			),
 			FailureCase(
 				"evaluate",

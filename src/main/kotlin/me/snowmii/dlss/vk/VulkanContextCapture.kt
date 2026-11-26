@@ -25,6 +25,7 @@ object VulkanContextCapture {
 			instanceHandle,
 			physicalDevice.vkPhysicalDevice(),
 			device.vkDevice(),
+			device.vma(),
 			queueHandle,
 			graphicsPair.leftInt(),
 			queues.graphicsStart(),
