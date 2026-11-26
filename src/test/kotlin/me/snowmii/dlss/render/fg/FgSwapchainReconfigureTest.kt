@@ -5,6 +5,7 @@ import me.snowmii.dlss.render.RenderRuntime
 import me.snowmii.dlss.render.SceneTarget
 import me.snowmii.dlss.DlssSession
 import me.snowmii.dlss.DlssStartupConfig
+import me.snowmii.dlss.ReflexMode
 import me.snowmii.dlss.SRMode
 import com.mojang.renderpearl.api.GpuFormat
 import com.mojang.blaze3d.pipeline.RenderTarget
@@ -136,6 +137,23 @@ class FgSwapchainReconfigureTest {
 			runtime.frameGeneration.effectiveVsyncEnabled(true),
 			"the stored vsync read is back to the stored value after the cycle",
 		)
+	}
+
+	@Test
+	fun `effective Reflex promotes Off to On while FG is active and drops Off from the cycle`() {
+		val policy = FgSurfacePolicy()
+
+		assertEquals(ReflexMode.OFF, policy.effectiveReflexMode(ReflexMode.OFF))
+		assertEquals(ReflexMode.entries.toList(), policy.availableReflexModes().toList())
+
+		policy.setFrameGenerationActive(true)
+		assertEquals(ReflexMode.ON, policy.effectiveReflexMode(ReflexMode.OFF))
+		assertEquals(ReflexMode.BOOST, policy.effectiveReflexMode(ReflexMode.BOOST))
+		assertEquals(listOf(ReflexMode.ON, ReflexMode.BOOST), policy.availableReflexModes().toList())
+
+		policy.setFrameGenerationActive(false)
+		assertEquals(ReflexMode.OFF, policy.effectiveReflexMode(ReflexMode.OFF))
+		assertEquals(ReflexMode.entries.toList(), policy.availableReflexModes().toList())
 	}
 
 	private var invalidations = 0

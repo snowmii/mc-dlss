@@ -15,6 +15,7 @@ import me.snowmii.dlss.render.RenderRuntime
 import me.snowmii.dlss.render.WorldPhase
 import me.snowmii.dlss.render.SceneTarget
 import me.snowmii.streamline.EvaluationImages
+import me.snowmii.streamline.FgState
 import me.snowmii.streamline.FrameTimings
 import me.snowmii.dlss.render.DlssCameraSample
 import me.snowmii.dlss.render.DlssFrameMotion
@@ -34,6 +35,44 @@ import java.nio.file.Path
 class RuntimeControlsTest {
 	private val output = Dimensions(2560, 1440)
 	private val mainTarget = HeadlessRenderTarget(output.width, output.height)
+
+	@Test
+	fun `enabling FG promotes stored Reflex Off to On on Streamline and restores it when FG turns off`() {
+		val fixture = fixture()
+		val savedReflex = ModConfig.user.reflexMode
+		try {
+			fixture.frame()
+			fixture.native.reflexModes.clear()
+			fixture.controls.setReflexMode(me.snowmii.dlss.ReflexMode.OFF)
+			assertEquals(me.snowmii.dlss.ReflexMode.OFF, fixture.controls.effectiveReflexMode)
+
+			fixture.controls.toggleFrameGeneration()
+			assertEquals(me.snowmii.dlss.ReflexMode.ON, fixture.controls.effectiveReflexMode)
+			assertTrue(fixture.announced.last().contains("reflex on"), fixture.announced.last())
+
+			fixture.controls.cycleReflexMode()
+			assertEquals(me.snowmii.dlss.ReflexMode.BOOST, fixture.controls.effectiveReflexMode)
+			fixture.controls.cycleReflexMode()
+			assertEquals(me.snowmii.dlss.ReflexMode.ON, fixture.controls.effectiveReflexMode)
+
+			fixture.controls.setReflexMode(me.snowmii.dlss.ReflexMode.OFF)
+			fixture.controls.toggleFrameGeneration()
+			assertEquals(me.snowmii.dlss.ReflexMode.OFF, fixture.controls.effectiveReflexMode)
+			assertEquals(
+				listOf(
+					me.snowmii.dlss.ReflexMode.OFF.sdkValue,
+					me.snowmii.dlss.ReflexMode.ON.sdkValue,
+					me.snowmii.dlss.ReflexMode.BOOST.sdkValue,
+					me.snowmii.dlss.ReflexMode.ON.sdkValue,
+					me.snowmii.dlss.ReflexMode.ON.sdkValue,
+					me.snowmii.dlss.ReflexMode.OFF.sdkValue,
+				),
+				fixture.native.reflexModes,
+			)
+		} finally {
+			ModConfig.user.reflexMode = savedReflex
+		}
+	}
 
 	@Test
 	fun `a refused Reflex change keeps the active mode and saved preference`() {
@@ -200,6 +239,25 @@ class RuntimeControlsTest {
 		assertTrue(fixture.announced.last().startsWith("DLSS off"), fixture.announced.last())
 	}
 
+	@Test
+	fun `fps line reuses world-frame FG state without re-polling Streamline and clears when FG turns off`() {
+		val fixture = fixture()
+		fixture.native.fgState = FgState(0, 2, 1L, 0L)
+		fixture.controls.setFrameGenerationEnabled(true)
+		fixture.frame()
+		assertEquals(1, fixture.native.fgStateQueries)
+
+		val formatted = fixture.controls.formatFpsLine("234 fps T: inf (immediate) @280Hz", 234)
+		assertEquals("468 fps (2x 234) T: inf (immediate) @280Hz", formatted)
+		assertEquals(1, fixture.native.fgStateQueries)
+
+		fixture.controls.setFrameGenerationEnabled(false)
+		assertEquals(
+			"234 fps T: inf (immediate) @280Hz",
+			fixture.controls.formatFpsLine("234 fps T: inf (immediate) @280Hz", 234),
+		)
+	}
+
 	private fun fixture() = Fixture()
 
 	private inner class Fixture {
@@ -285,7 +343,20 @@ class RuntimeControlsTest {
 
 	private class ModeScalingFakeNative : StreamlineSessionTestDouble() {
 		var reflexResult = StreamlineSession.SUCCESS_RESULT
-		override fun setReflexMode(mode: Int): Int = reflexResult
+		val reflexModes = mutableListOf<Int>()
+		var fgState: FgState? = null
+		var fgStateQueries = 0
+		override fun queryFgState(): FgState {
+			val state = fgState ?: return super.queryFgState()
+			fgStateQueries++
+			return state
+		}
+		override fun setReflexMode(mode: Int): Int {
+			if (reflexResult == StreamlineSession.SUCCESS_RESULT) {
+				reflexModes += mode
+			}
+			return reflexResult
+		}
 		var initializeCalls = 0
 		var releaseImageCalls = 0
 		var waitDeviceIdleCalls = 0

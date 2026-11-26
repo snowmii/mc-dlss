@@ -159,8 +159,13 @@ class SessionReadout(
 			)
 		}
 
-		fun fgPresentedFpsSuffix(appFps: Int, fg: FgState): String =
-			if (fg.numFramesPresented <= 1) "" else " fg ${appFps * fg.numFramesPresented}"
+		fun formatFpsLine(line: String, appFps: Int, fg: FgState): String {
+			if (fg.numFramesPresented <= 1) return line
+			val baseToken = "$appFps fps"
+			if (!line.startsWith(baseToken)) return line
+			val presentedFps = appFps * fg.numFramesPresented
+			return "$presentedFps fps (${fg.numFramesPresented}x $appFps)" + line.removePrefix(baseToken)
+		}
 
 		fun statusLine(
 			state: String,
@@ -184,10 +189,11 @@ class SessionReadout(
 			return line.toString()
 		}
 
-		fun frameGenerationStatus(userEnabled: Boolean, effective: Boolean): String = when {
+		fun frameGenerationStatus(userEnabled: Boolean, effective: Boolean, suspendReason: String? = null): String = when {
 			!userEnabled -> "off"
 			effective -> "on"
-			else -> "on (suspended)"
+			suspendReason.isNullOrBlank() -> "on (suspended)"
+			else -> "on (suspended) ($suspendReason)"
 		}
 
 		val NOOP: SessionReadout = SessionReadout({})
@@ -196,8 +202,10 @@ class SessionReadout(
 
 		@JvmStatic
 		fun emit(message: String) {
-			if (me.snowmii.dlss.client.ModConfig.user.debugLog) {
-				LOGGER.info(message)
+			when {
+				message.startsWith("Frame generation suspended") -> LOGGER.warn(message)
+				message.startsWith("Frame generation resumed") -> LOGGER.info(message)
+				me.snowmii.dlss.client.ModConfig.user.debugLog -> LOGGER.info(message)
 			}
 			DlssDebugSnapshot.record(message)
 		}

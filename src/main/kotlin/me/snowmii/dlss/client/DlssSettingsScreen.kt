@@ -108,8 +108,9 @@ class DlssSettingsScreen(private val parent: Screen) : Screen(Component.translat
 		if (controls != null) {
 			controls.cycleReflexMode()
 		} else {
-			val modes = ReflexMode.entries
-			user.reflexMode = modes[(modes.indexOf(user.reflexMode) + 1) % modes.size]
+			val modes = if (user.frameGeneration) arrayOf(ReflexMode.ON, ReflexMode.BOOST) else ReflexMode.entries.toTypedArray()
+			val effective = if (user.frameGeneration && user.reflexMode == ReflexMode.OFF) ReflexMode.ON else user.reflexMode
+			user.reflexMode = modes[(modes.indexOf(effective) + 1) % modes.size]
 		}
 	}
 
@@ -133,11 +134,13 @@ class DlssSettingsScreen(private val parent: Screen) : Screen(Component.translat
 			(controls?.rrModelPreset ?: user.rrModelPreset).displayName,
 		)
 		val reflexState = controls?.reflexState
+		val effectiveReflex = controls?.effectiveReflexMode
+			?: if (user.frameGeneration && user.reflexMode == ReflexMode.OFF) ReflexMode.ON else user.reflexMode
 		val reflexLabel = if (reflexState != null && !reflexState.lowLatencyAvailable()) {
 			CommonComponents.optionStatus(Component.translatable("mc-dlss.options.reflex"), false)
 				.copy().append(" (N/A)")
 		} else {
-			valueLabel("mc-dlss.options.reflex", (controls?.reflexMode ?: user.reflexMode).displayName)
+			valueLabel("mc-dlss.options.reflex", effectiveReflex.displayName)
 		}
 		reflexButton.message = reflexLabel
 	}

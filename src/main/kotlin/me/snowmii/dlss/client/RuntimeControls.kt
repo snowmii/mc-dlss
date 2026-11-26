@@ -102,6 +102,9 @@ class RuntimeControls(
 	val reflexMode: ReflexMode
 		get() = runtime.reflexMode
 
+	val effectiveReflexMode: ReflexMode
+		get() = runtime.effectiveReflexMode
+
 	val reflexState: StreamlineSession.ReflexStateInfo?
 		get() = runtime.queryReflexState()
 
@@ -111,8 +114,9 @@ class RuntimeControls(
 	}
 
 	fun cycleReflexMode() {
-		val modes = ReflexMode.entries
-		val next = modes[(modes.indexOf(runtime.reflexMode) + 1) % modes.size]
+		val modes = surfacePolicy.availableReflexModes()
+		val currentIndex = modes.indexOf(effectiveReflexMode)
+		val next = modes[(currentIndex + 1) % modes.size]
 		setReflexMode(next)
 	}
 
@@ -128,7 +132,7 @@ class RuntimeControls(
 		} else {
 			"off"
 		}
-		val reflex = runtime.reflexMode.propertyValue
+		val reflex = effectiveReflexMode.propertyValue
 		return SessionReadout.statusLine(
 			state = state,
 			fg = frameGenerationStatus(),
@@ -142,12 +146,12 @@ class RuntimeControls(
 		)
 	}
 
-	fun fgPresentedFpsSuffix(appFps: Int): String {
+	fun formatFpsLine(line: String, appFps: Int): String {
 		if (!surfacePolicy.effective) {
-			return ""
+			return line
 		}
-		val fg = runtime.frameEvaluation?.sampleFgState() ?: return ""
-		return SessionReadout.fgPresentedFpsSuffix(appFps, fg)
+		val fg = runtime.lastFgState ?: runtime.frameEvaluation?.sampleFgState() ?: return line
+		return SessionReadout.formatFpsLine(line, appFps, fg)
 	}
 
 	fun pacingLine(): String? = runtime.pacing.peek()?.removePrefix(", pacing=")
@@ -157,7 +161,7 @@ class RuntimeControls(
 	} else null
 
 	private fun frameGenerationStatus(): String =
-		SessionReadout.frameGenerationStatus(surfacePolicy.userEnabled, surfacePolicy.effective)
+		SessionReadout.frameGenerationStatus(surfacePolicy.userEnabled, surfacePolicy.effective, runtime.fgSuspendReason)
 
 	private fun applyConfiguration(mode: SRMode, preset: SRModelPreset) {
 		val applied = runtime.applyConfiguration(mode, preset)

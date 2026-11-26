@@ -17,11 +17,11 @@ public class DebugEntryFpsMixin {
 			target = "Ljava/lang/String;format(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"
 		)
 	)
-	private String mcDlssAppendPresentedFps(final String line) {
+	private String mcDlssFormatPresentedFps(final String line) {
 		final RuntimeControls controls = ClientRuntime.active().activeControls();
 		if (controls == null) {
 			return line;
 		}
-		return line + controls.fgPresentedFpsSuffix(Minecraft.getInstance().getFps());
+		return controls.formatFpsLine(line, Minecraft.getInstance().getFps());
 	}
 }

@@ -1,5 +1,7 @@
 package me.snowmii.dlss.render
 
+import me.snowmii.dlss.ReflexMode
+
 class FgSurfacePolicy(
 	private val invalidateSurfaceConfiguration: () -> Unit = {},
 ) {
@@ -50,6 +52,12 @@ class FgSurfacePolicy(
 
 	fun effectiveVsyncEnabled(stored: Boolean): Boolean =
 		if (frameGenerationActive) false else stored
+
+	fun effectiveReflexMode(stored: ReflexMode): ReflexMode =
+		if (frameGenerationActive && stored == ReflexMode.OFF) ReflexMode.ON else stored
+
+	fun availableReflexModes(): Array<ReflexMode> =
+		if (frameGenerationActive) arrayOf(ReflexMode.ON, ReflexMode.BOOST) else ReflexMode.entries.toTypedArray()
 
 	fun minImageCount(vanilla: Int): Int =
 		if (frameGenerationActive) maxOf(vanilla, requiredSwapchainImages) else vanilla

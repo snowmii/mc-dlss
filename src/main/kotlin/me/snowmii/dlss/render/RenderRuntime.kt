@@ -1,6 +1,7 @@
 package me.snowmii.dlss.render
 import me.snowmii.dlss.DlssFrameDecision
 import me.snowmii.dlss.DlssFrameRoute
+import me.snowmii.streamline.FgState
 import me.snowmii.streamline.StreamlineSession
 import me.snowmii.dlss.readout.FramePacingProbe
 import me.snowmii.dlss.vk.VulkanContextRegistry
@@ -44,6 +45,7 @@ class RenderRuntime(
 			normalInWorldFrame && outputDimensions == session.outputDimensions
 		},
 	private val diagnostics: (String) -> Unit = {},
+	private val fgUnsupportedReason: (Boolean, Dimensions) -> String? = { _, _ -> null },
 ) : AutoCloseable {
 	private val frameResources = FrameResources(sceneTarget, frameEvaluation) { bridge?.waitDeviceIdle() }
 	private val worldPhaseState = WorldPhaseState()
@@ -69,13 +71,17 @@ class RenderRuntime(
 	var reflexMode: ReflexMode = ModConfig.user.reflexMode
 		private set
 
+	val effectiveReflexMode: ReflexMode
+		get() = frameGeneration.effectiveReflexMode(reflexMode)
+
 	fun setReflexMode(mode: ReflexMode): Boolean {
-		if (session.state == DlssSessionState.READY && bridge?.setReflexMode(mode) == false) {
+		val effective = frameGeneration.effectiveReflexMode(mode)
+		if (session.state == DlssSessionState.READY && bridge?.setReflexMode(effective) == false) {
 			return false
 		}
 		reflexMode = mode
 		ModConfig.user.reflexMode = mode
-		diagnostics("DLSS Reflex mode: ${mode.propertyValue}")
+		diagnostics("DLSS Reflex mode: ${effective.propertyValue}")
 		return true
 	}
 
@@ -113,6 +119,11 @@ class RenderRuntime(
 		get() = worldPhaseState.activeMotion
 
 	private var fgStatusHealthy = true
+	private var lastFgStatus = 0
+	var lastFgState: FgState? = null
+		private set
+	var fgSuspendReason: String? = null
+		private set
 
 	init {
 		frameGeneration.recordFrameGenerationOff = { bridge?.recordFrameGenerationOff() }
@@ -129,15 +140,7 @@ class RenderRuntime(
 			adoptOutputDimensions(outputDimensions)
 		}
 
-		if (frameGeneration.userEnabled) {
-			pacing.begin(FramePacingProbe.Span.FG_STATUS_POLL)
-			updateFrameGenerationHealth()
-			pacing.end(FramePacingProbe.Span.FG_STATUS_POLL)
-		}
-
-		val frameSupported =
-			started && fgStatusHealthy && fgFrameSupported(normalInWorldFrame, outputDimensions)
-		frameGeneration.setCompositionSupported(frameSupported)
+		updateFrameGenerationPolicy(started, normalInWorldFrame, outputDimensions)
 
 		if (!started) {
 			releaseFrameState(releaseImages = false)
@@ -155,6 +158,30 @@ class RenderRuntime(
 		}
 		worldPhaseState.open(target, camera, clock())
 		return target
+	}
+
+	private fun updateFrameGenerationPolicy(
+		started: Boolean,
+		normalInWorldFrame: Boolean,
+		outputDimensions: Dimensions,
+	) {
+		if (frameGeneration.userEnabled) {
+			pacing.begin(FramePacingProbe.Span.FG_STATUS_POLL)
+			updateFrameGenerationHealth()
+			pacing.end(FramePacingProbe.Span.FG_STATUS_POLL)
+		} else {
+			lastFgState = null
+		}
+
+		val supported = fgFrameSupported(normalInWorldFrame, outputDimensions)
+		val frameSupported = started && fgStatusHealthy && supported
+		fgSuspendReason = when {
+			!frameGeneration.userEnabled || frameSupported -> null
+			!started -> "dlss off"
+			!fgStatusHealthy -> describeFgStatus(lastFgStatus)
+			else -> fgUnsupportedReason(normalInWorldFrame, outputDimensions)
+		}
+		frameGeneration.setCompositionSupported(frameSupported)
 	}
 
 	fun endWorldPhase() {
@@ -184,8 +211,15 @@ class RenderRuntime(
 		return true
 	}
 
-	fun setFrameGenerationEnabled(enabled: Boolean): Boolean =
-		frameGeneration.setFrameGenerationActive(enabled)
+	fun setFrameGenerationEnabled(enabled: Boolean): Boolean {
+		if (!frameGeneration.setFrameGenerationActive(enabled)) {
+			return false
+		}
+		if (session.state == DlssSessionState.READY) {
+			bridge?.setReflexMode(effectiveReflexMode)
+		}
+		return true
+	}
 
 	fun setFgMultiplier(numFramesToGenerate: Int): Boolean {
 		if (numFramesToGenerate == fgMultiplier || numFramesToGenerate < 1) {
@@ -237,6 +271,7 @@ class RenderRuntime(
 	private fun releaseFrameState(releaseImages: Boolean) {
 		if (releaseImages) {
 			frameGeneration.setCompositionSupported(false)
+			lastFgState = null
 		}
 		endWorldPhase()
 		frameResources.release(releaseImages)
@@ -268,7 +303,7 @@ class RenderRuntime(
 		}
 
 		rebuildForRenderDimensions(dimensions)
-		bridge?.setReflexMode(reflexMode)
+		bridge?.setReflexMode(effectiveReflexMode)
 		return true
 	}
 
@@ -323,7 +358,10 @@ class RenderRuntime(
 	}
 
 	private fun updateFrameGenerationHealth() {
-		val state = bridge?.queryFgState() ?: return
+		val state = bridge?.queryFgState()
+		lastFgState = state
+		if (state == null) return
+		lastFgStatus = state.status
 		val healthy = state.status == FG_STATUS_OK
 		if (healthy == fgStatusHealthy) {
 			return
@@ -345,6 +383,18 @@ class RenderRuntime(
 	companion object {
 		private const val FG_STATUS_OK = 0
 
+		fun describeFgStatus(status: Int): String {
+			val reasons = buildList {
+				if ((status and 0x1) != 0) add("res too low")
+				if ((status and 0x2) != 0) add("reflex off")
+				if ((status and 0x4) != 0) add("hdr")
+				if ((status and 0x8) != 0) add("constants")
+				if ((status and 0x10) != 0) add("backbuffer index")
+			}
+			val suffix = if (reasons.isEmpty()) "" else ": ${reasons.joinToString(", ")}"
+			return "status=0x${status.toString(16)}$suffix"
+		}
+
 		fun isFgFrameSupported(
 			normalInWorldFrame: Boolean,
 			outputMatches: Boolean,
@@ -354,6 +404,23 @@ class RenderRuntime(
 			fullscreenTransition: Boolean,
 		): Boolean = normalInWorldFrame && outputMatches && !paused && !loading && !screenOpen && !fullscreenTransition
 
+		private fun fgUnsupportedReason(
+			normalInWorldFrame: Boolean,
+			outputMatches: Boolean,
+			paused: Boolean,
+			loading: Boolean,
+			screenOpen: Boolean,
+			fullscreenTransition: Boolean,
+		): String? = when {
+			!normalInWorldFrame -> "panoramic"
+			!outputMatches -> "resize"
+			loading -> "loading"
+			screenOpen -> "menu"
+			paused -> "paused"
+			fullscreenTransition -> "fullscreen"
+			else -> null
+		}
+
 		fun forMinecraft(
 			session: DlssSession,
 			native: StreamlineSession,
@@ -362,6 +429,7 @@ class RenderRuntime(
 		): RenderRuntime {
 			val adapter = LifecycleAdapter(session, native)
 			var lastFullscreen: Boolean? = null
+			var frameUnsupportedReason: String? = null
 			val frameGeneration = FgSurfacePolicy(
 				invalidateSurfaceConfiguration = { Minecraft.getInstance().invalidateSurfaceConfiguration() },
 			)
@@ -375,12 +443,13 @@ class RenderRuntime(
 			bridge = adapter,
 			invalidateSurfaceConfiguration = { Minecraft.getInstance().invalidateSurfaceConfiguration() },
 			diagnostics = diagnostics,
+			fgUnsupportedReason = { _, _ -> frameUnsupportedReason },
 			fgFrameSupported = { normalInWorldFrame, outputDimensions ->
 				val client = Minecraft.getInstance()
 				val fullscreen = client.options.fullscreen().get()
 				val transition = lastFullscreen != null && lastFullscreen != fullscreen
 				lastFullscreen = fullscreen
-				isFgFrameSupported(
+				frameUnsupportedReason = fgUnsupportedReason(
 					normalInWorldFrame = normalInWorldFrame,
 					outputMatches = outputDimensions == session.outputDimensions,
 					paused = client.isPaused,
@@ -388,6 +457,7 @@ class RenderRuntime(
 					screenOpen = client.gui.screen() != null,
 					fullscreenTransition = transition,
 				)
+				frameUnsupportedReason == null
 			},
 			frameGeneration = frameGeneration, startup = {
 				val context = VulkanContextRegistry.getCurrent()
