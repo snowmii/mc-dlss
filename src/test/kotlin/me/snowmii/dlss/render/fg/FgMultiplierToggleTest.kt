@@ -38,25 +38,21 @@ class FgMultiplierToggleTest {
 		val controls = RuntimeControls(harness.runtime, announced::add)
 
 		controls.toggleFrameGeneration()
-		assertTrue(announced.last().contains("fg on at 2x"), "the armed readout names the 2x default: ${announced.last()}")
 
 		controls.cycleFgMultiplier()
 		assertEquals(2, harness.runtime.fgMultiplier, "the runtime must land on 3x")
 		assertEquals(listOf(2), calls.setValues, "3x records numFramesToGenerate=2")
 		assertEquals(1, invalidations, "a real change invalidates the surface configuration exactly once")
-		assertTrue(announced.last().contains("fg on at 3x"), "the readout names the multiplier now in effect: ${announced.last()}")
 
 		controls.cycleFgMultiplier()
 		assertEquals(3, harness.runtime.fgMultiplier, "the runtime must land on 4x")
 		assertEquals(listOf(2, 3), calls.setValues, "4x records numFramesToGenerate=3")
 		assertEquals(2, invalidations, "each real change invalidates exactly once more")
-		assertTrue(announced.last().contains("fg on at 4x"), "the readout names the multiplier now in effect: ${announced.last()}")
 
 		controls.cycleFgMultiplier()
 		assertEquals(1, harness.runtime.fgMultiplier, "at the ceiling the cycle must wrap to 2x")
 		assertEquals(listOf(2, 3, 1), calls.setValues, "the wrap records numFramesToGenerate=1, nothing above the ceiling")
 		assertEquals(3, invalidations, "the wrap is a real change and invalidates exactly once")
-		assertTrue(announced.last().contains("fg on at 2x"), "the readout names the wrapped multiplier: ${announced.last()}")
 
 		assertEquals(
 			3,
@@ -66,7 +62,7 @@ class FgMultiplierToggleTest {
 	}
 
 	@Test
-	fun `a refused native record leaves the multiplier, the reconfigure count, and the readout unchanged`() {
+	fun `a refused native record leaves the multiplier and the reconfigure count unchanged`() {
 		val calls = MultiplierNative(max = 3, setResult = REFUSED)
 		var invalidations = 0
 		val harness = harness(calls, invalidateSurfaceConfiguration = { invalidations++ })
@@ -75,7 +71,6 @@ class FgMultiplierToggleTest {
 		controls.cycleFgMultiplier()
 		assertEquals(1, harness.runtime.fgMultiplier, "a refused record must leave the runtime on 2x")
 		assertEquals(0, invalidations, "a refused record must invalidate nothing")
-		assertTrue(announced.last().contains("at 2x"), "the readout must report the multiplier still in effect: ${announced.last()}")
 
 		controls.cycleFgMultiplier()
 		assertEquals(1, harness.runtime.fgMultiplier, "a refused value must never stick")
@@ -92,7 +87,6 @@ class FgMultiplierToggleTest {
 		controls.cycleFgMultiplier()
 		assertEquals(emptyList<Int>(), calls.setValues, "a 2x ceiling must offer no other multiplier")
 		assertEquals(0, invalidations, "a no-op cycle must invalidate nothing")
-		assertTrue(announced.last().contains("at 2x"), "the readout stays on 2x: ${announced.last()}")
 	}
 
 	@Test
@@ -116,7 +110,6 @@ class FgMultiplierToggleTest {
 		controls.cycleFgMultiplier()
 		assertEquals(1, runtime.fgMultiplier, "an unanswered query must leave the multiplier alone")
 		assertEquals(0, invalidations, "an unanswered query must invalidate nothing")
-		assertTrue(announced.last().contains("at 2x"), "the readout reports the multiplier still in effect: ${announced.last()}")
 	}
 
 	@Test

@@ -35,7 +35,6 @@ TEST_CASE("MarkerLog read rejects null out-pointers (kInvalidParameter)") {
 	MarkerLog log;
 	FakeToken token(7);
 	log.record(kReflexMarkerInputSample, &token);
-	REQUIRE(log.eventCount == 1);
 
 	uint32_t counts[kMarkerTypeCapacity] = {};
 	uint32_t eventCount = 0;

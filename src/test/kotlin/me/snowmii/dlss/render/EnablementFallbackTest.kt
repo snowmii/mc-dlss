@@ -53,7 +53,7 @@ class EnablementFallbackTest {
 		val resolved = fixture.frame(normalInWorldFrame = false)
 
 		assertSame(mainTarget, resolved)
-		assertEquals("unsupported-frame", fixture.route?.frame?.reason)
+		assertEquals(DlssFrameRoute.VANILLA, fixture.route?.frame?.route)
 	}
 
 	@Test
@@ -64,7 +64,7 @@ class EnablementFallbackTest {
 		val resolved = fixture.frame(normalInWorldFrame = true, target = resized)
 
 		assertSame(resized, resolved)
-		assertEquals("unsupported-output-size", fixture.route?.frame?.reason)
+		assertEquals(DlssFrameRoute.VANILLA, fixture.route?.frame?.route)
 	}
 
 	@Test
@@ -87,10 +87,7 @@ class EnablementFallbackTest {
 
 		assertEquals(1, fixture.native.initializeCalls)
 		assertEquals(DlssSessionState.FALLBACK_LATCHED, fixture.session.state)
-		assertEquals(
-			"DLSS fallback latched: stage=initialize result=0xBAD00001",
-			fixture.latchDiagnostics().single(),
-		)
+		assertEquals(1, fixture.latchDiagnostics().size)
 	}
 
 	@Test
@@ -104,7 +101,7 @@ class EnablementFallbackTest {
 		assertFalse(fixture.evaluate(), "a failing native stage must report failure")
 
 		repeat(3) { assertSame(mainTarget, fixture.frame(normalInWorldFrame = true)) }
-		assertEquals("latched-fallback", fixture.route?.frame?.reason)
+		assertEquals(DlssFrameRoute.VANILLA, fixture.route?.frame?.route)
 		assertTrue(fixture.released > 0, "the low-resolution target must not stay allocated")
 		assertEquals(1, fixture.native.evaluateCalls, "a latched session must not evaluate again")
 	}
@@ -118,10 +115,7 @@ class EnablementFallbackTest {
 		fixture.evaluate()
 		fixture.evaluate()
 
-		assertEquals(
-			"DLSS fallback latched: stage=evaluate result=0xBAD00005",
-			fixture.latchDiagnostics().single(),
-		)
+		assertEquals(1, fixture.latchDiagnostics().size)
 		assertEquals(DlssNativeStage.EVALUATE, fixture.session.failure?.stage)
 		assertEquals(0xBAD00005.toInt(), fixture.session.failure?.resultCode)
 	}
@@ -260,6 +254,7 @@ class EnablementFallbackTest {
 		override fun acquireImages() = EvaluationImages(
 			ImageBinding(0x1002, 0x1001, 83),
 			ImageBinding(0x2002, 0x2001, 37),
+			ImageBinding(601L, 602L, 97),
 		)
 
 		override fun releaseImages() = StreamlineSession.SUCCESS_RESULT

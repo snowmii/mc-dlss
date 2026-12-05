@@ -131,14 +131,12 @@ val buildNativeDlss = tasks.register<Exec>("buildNativeDlss") {
 	val nativeSources = nativeDirectory.asFileTree.matching { include("**/*.cpp"); exclude("test/**") }
 	val nativeHeaders = nativeDirectory.asFileTree.matching { include("**/*.h"); exclude("test/**") }
 	val motionShader = nativeDirectory.file("mc_dlss_motion.comp")
-	val toneMapShader = nativeDirectory.file("mc_dlss_tonemap.comp")
 	val outputDirectory = layout.buildDirectory.dir("native")
-	inputs.files(nativeSources, nativeHeaders, motionShader, toneMapShader)
+	inputs.files(nativeSources, nativeHeaders, motionShader)
 	inputs.property("streamlineSdkVersion", streamlineSdkVersion)
 	inputs.dir(toolchainRoot("mc.dlss.streamline-sdk", "STREAMLINE_SDK", provisionedStreamlineSdk).map { it.resolve("include") })
 	inputs.dir(toolchainRoot("mc.dlss.streamline-sdk", "STREAMLINE_SDK", provisionedStreamlineSdk).map { it.resolve("external/ngx-sdk/include") })
 	inputs.file(toolchainRoot("mc.dlss.streamline-sdk", "STREAMLINE_SDK", provisionedStreamlineSdk).map { it.resolve("lib/x64/sl.interposer.lib") })
-	inputs.file(nativeDirectory.file("highlight_compression.glsl"))
 	outputs.files(outputDirectory.map { dir ->
 		listOf("mc_dlss.dll", "sl.interposer.dll", "sl.common.dll").map(dir::file)
 	})
@@ -168,7 +166,6 @@ val buildNativeDlss = tasks.register<Exec>("buildNativeDlss") {
 		val outputDir = outputDirectory.get().asFile.apply { mkdirs() }
 		val output = outputDir.resolve("mc_dlss.dll")
 		val motionSpirV = outputDir.resolve("mc_dlss_motion.spv.h")
-		val toneMapSpirV = outputDir.resolve("mc_dlss_tonemap.spv.h")
 		val objectDir = outputDir.resolve("obj").apply { mkdirs() }
 		val objectDirArgument = objectDir.absolutePath.replace('\\', '/') + "/"
 		val sourceArguments = nativeSources.files.sorted().joinToString(" ") { "\"${it.absolutePath}\"" }
@@ -177,8 +174,6 @@ val buildNativeDlss = tasks.register<Exec>("buildNativeDlss") {
 			"call \"${vsDevCmd.absolutePath}\" -arch=x64 -host_arch=x64 && " +
 				"\"${glslc.absolutePath}\" -O --target-env=vulkan1.2 -mfmt=c " +
 				"-o \"${motionSpirV.absolutePath}\" \"${motionShader.asFile.absolutePath}\" && " +
-				"\"${glslc.absolutePath}\" -O --target-env=vulkan1.2 -mfmt=c " +
-				"-o \"${toneMapSpirV.absolutePath}\" \"${toneMapShader.asFile.absolutePath}\" && " +
 				"cl.exe /nologo /std:c++17 /EHsc /LD /O2 /DNOMINMAX /Fo\"${objectDirArgument}\" " +
 				"/I\"${nativeDirectory.asFile.absolutePath}\" " +
 				"/I\"${outputDir.absolutePath}\" " +

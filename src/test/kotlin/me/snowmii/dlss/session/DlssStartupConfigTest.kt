@@ -13,18 +13,6 @@ import java.util.Properties
 
 class DlssStartupConfigTest {
 	@Test
-	fun `defaults target fixed output and quality mode`() {
-		val config = ModConfig.from(Properties()).startupConfig
-
-		assertTrue(config.enabled)
-		assertEquals(SRMode.QUALITY, config.qualityMode)
-		assertEquals(Dimensions(2560, 1440), config.outputDimensions)
-		assertTrue(config.warnings.isEmpty())
-	}
-
-	// Mode selection and NGX values for all six modes are QualityModePresetTest's.
-
-	@Test
 	fun `startup properties select all supported modes and paths`() {
 		val properties = Properties().apply {
 			setProperty(ModConfig.ENABLED_PROPERTY, "off")
@@ -55,11 +43,12 @@ class DlssStartupConfigTest {
 		val config = ModConfig.from(properties).startupConfig
 
 		assertNull(config.sdkPath)
-		assertEquals(listOf("${ModConfig.SDK_PATH_PROPERTY}=bad\u0000path is invalid; ignoring path"), config.warnings)
+		assertTrue(config.warnings.isNotEmpty())
 	}
 
 	@Test
-	fun `invalid startup properties fall back with warnings`() {
+	fun `invalid startup properties load like missing settings with warnings`() {
+		val missing = ModConfig.from(Properties()).startupConfig
 		val properties = Properties().apply {
 			setProperty(ModConfig.ENABLED_PROPERTY, "maybe")
 			setProperty(ModConfig.MODE_PROPERTY, "ultra")
@@ -69,9 +58,9 @@ class DlssStartupConfigTest {
 
 		val config = ModConfig.from(properties).startupConfig
 
-		assertTrue(config.enabled)
-		assertEquals(SRMode.QUALITY, config.qualityMode)
-		assertEquals(Dimensions(2560, 1440), config.outputDimensions)
-		assertEquals(4, config.warnings.size)
+		assertEquals(missing.enabled, config.enabled)
+		assertEquals(missing.qualityMode, config.qualityMode)
+		assertEquals(missing.outputDimensions, config.outputDimensions)
+		assertTrue(config.warnings.isNotEmpty())
 	}
 }

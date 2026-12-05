@@ -31,10 +31,15 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value = GameRenderer.class, priority = 1500)
 public class GameRendererMixin {
+
+	@Unique
+	private static final String LEVEL_RENDER =
+		"Lnet/minecraft/client/renderer/LevelRenderer;render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Lorg/joml/Vector4f;ZZ)V";
 
 	@Shadow @Final private RenderTarget mainRenderTarget;
 
@@ -77,6 +82,23 @@ public class GameRendererMixin {
 		}
 
 		return original.call(buffer, DlssProjectionJitter.apply(projectionMatrix, offset, this.mcDlssJitteredProjection));
+	}
+
+	@Inject(method = "renderLevel", at = @At(value = "INVOKE", target = LEVEL_RENDER))
+	private void mcDlssBeginWorldPhase(final CallbackInfo info) {
+		final WorldPhase phase = ClientRuntime.renderLoop().worldPhase();
+		if (phase == null) {
+			return;
+		}
+		final GameRenderer self = (GameRenderer)(Object)this;
+		final CameraRenderState cameraState = self.gameRenderState().levelRenderState.cameraRenderState;
+		phase.begin(!cameraState.isPanoramicMode, self.mainRenderTarget());
+	}
+
+	@Inject(method = "renderLevel", at = @At(value = "INVOKE", target = LEVEL_RENDER, shift = At.Shift.AFTER))
+	private void mcDlssEndWorldPhase(final CallbackInfo info) {
+		final WorldPhase phase = ClientRuntime.active().activeWorldPhase();
+		if (phase != null) phase.end();
 	}
 
 	@Inject(method = "mainRenderTarget", at = @At("HEAD"), cancellable = true)

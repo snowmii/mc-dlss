@@ -65,8 +65,6 @@ class EvaluationSubmissionTest {
 				DlssJitter(renderSize, output).advance(),
 				DlssFrameMotion(Matrix4f(), renderSize.width / 2f, renderSize.height / 2f, 16.6f, true),
 				900L,
-				destination = ImageBinding(901L, 900L, 37),
-				destinationImageUsage = 8,
 			),
 			session.failure?.diagnostic(),
 		)
@@ -76,9 +74,6 @@ class EvaluationSubmissionTest {
 		assertEquals(List(4) { taken.single().address() }, native.commandBuffers)
 		val target = native.presentTargets.single()
 		assertEquals(900L, target.image)
-		assertEquals(901L, target.imageView)
-		assertEquals(37, target.imageFormat)
-		assertEquals(8, target.imageUsage)
 		assertEquals(output, target.outputDimensions)
 		evaluation.close()
 	}
@@ -95,7 +90,7 @@ class EvaluationSubmissionTest {
 		val oldEnabled = RayReconstruction.enabled
 		val oldGuides = RayReconstruction.guides
 		val scene = SceneResources(ImageBinding(201L, 202L, 37), ImageBinding(301L, 302L, 126))
-		val guides = RayReconstructionGuides(ImageBinding(701L, 702L, 97), scene.color, scene.color, scene.color,
+		val guides = RayReconstructionGuides(ImageBinding(701L, 702L, 97), scene.color, scene.color, scene.color, { _, _, _, _, _ -> },
 			depth = ImageBinding(801L, 802L, 126))
 		RayReconstruction.enabled = true
 		RayReconstruction.guides = java.util.function.Supplier { guides }
@@ -119,7 +114,6 @@ class EvaluationSubmissionTest {
 					assertEquals(scene.depth, native.evaluatedRequests.single().depth)
 					assertTrue(native.evaluatedRequests.single().resetHistory)
 					assertFalse(native.rrRequests.last().enabled)
-					assertNull(native.presentTargets.single().reflection)
 					assertNull(session.failure, "an optional guide refusal must not latch vanilla fallback")
 				}
 			}
@@ -170,7 +164,7 @@ class EvaluationSubmissionTest {
 		override fun queryOptimalDimensions(outputWidth: Int, outputHeight: Int, qualityMode: Int) = Dimensions(640, 360)
 		override fun queryOptimalDimensionsRr(outputWidth: Int, outputHeight: Int, qualityMode: Int) = Dimensions(640, 360)
 		override fun configureSuperResolution(outputWidth: Int, outputHeight: Int, renderWidth: Int, renderHeight: Int, qualityMode: Int, renderPreset: Int) = StreamlineSession.SUCCESS_RESULT
-		override fun acquireImages() = EvaluationImages(ImageBinding(401L, 402L, 124), ImageBinding(501L, 502L, 37))
+		override fun acquireImages() = EvaluationImages(ImageBinding(401L, 402L, 124), ImageBinding(501L, 502L, 37), ImageBinding(601L, 602L, 97))
 		override fun writeMotion(request: MotionRequest): Int { commandBuffers += request.commandBuffer; motionRequests += request; order += "writeMotion"; return StreamlineSession.SUCCESS_RESULT }
 		override fun tagSrResources(request: SrTagRequest): Int { commandBuffers += request.commandBuffer; taggedSrRequests += request; order += "srTag"; return if (rejectHdrTag && request.color.format == 97) 0xBAD00005.toInt() else StreamlineSession.SUCCESS_RESULT }
 		override fun evaluateSuperResolution(request: EvaluationRequest): Int { commandBuffers += request.commandBuffer; evaluatedRequests += request; order += "evaluate"; return StreamlineSession.SUCCESS_RESULT }
@@ -211,9 +205,10 @@ class EvaluationSubmissionTest {
 		val noisyHdrColor = ImageBinding(991L, 992L, 37)
 		val virtualDepth = ImageBinding(1001L, 1002L, 100)
 		val specularMotion = ImageBinding(1003L, 1004L, 83)
-        val reflection = ImageBinding(1005L, 1006L, 97)
 		val biasCurrentColor = ImageBinding(1007L, 1008L, 9)
+		val displayed = mutableListOf<ImageBinding>()
 		val guides = RayReconstructionGuides(
+			display = { _, radiance, _, _, _ -> displayed += radiance },
 			noisyColor = noisyHdrColor,
 			diffuseAlbedo = ImageBinding(993L, 994L, 37),
 			specularAlbedo = ImageBinding(995L, 996L, 37),
@@ -221,7 +216,6 @@ class EvaluationSubmissionTest {
 			specularHitDistance = ImageBinding(999L, 1000L, 37),
 			depth = virtualDepth,
 			specularMotion = specularMotion,
-            reflection = reflection,
 			biasCurrentColor = biasCurrentColor,
 		)
 
@@ -244,7 +238,7 @@ class EvaluationSubmissionTest {
 			assertEquals(sceneColor, native.evaluatedRequests.last().color)
 			assertFalse(native.rrRequests.last().enabled)
 			assertEquals(ImageBinding(0L, 0L, 0), native.rrRequests.last().biasCurrentColor)
-            assertEquals(null, native.presentTargets.last().reflection)
+            assertEquals(0, displayed.size, "SR output needs no display pass")
 			assertEquals(sceneDepth, native.taggedSrRequests.last().depth)
 			assertEquals(listOf(sceneDepth), native.motionRequests.map { it.depth })
 
@@ -263,7 +257,7 @@ class EvaluationSubmissionTest {
 			assertEquals(noisyHdrColor, native.evaluatedRequests.last().color)
 			assertTrue(native.rrRequests.last().enabled)
 			assertEquals(biasCurrentColor, native.rrRequests.last().biasCurrentColor)
-            assertEquals(reflection, native.presentTargets.last().reflection)
+            assertEquals(1, displayed.size)
 			assertEquals(specularMotion, native.rrRequests.last().specularMotion)
 			assertEquals(virtualDepth, native.taggedSrRequests.last().depth)
 			assertEquals(virtualDepth, native.evaluatedRequests.last().depth)
@@ -305,7 +299,6 @@ class EvaluationSubmissionTest {
 				assertEquals(hasGuides, native.rrRequests.last().enabled)
 				assertEquals(if (hasGuides) biasCurrentColor else ImageBinding(0L, 0L, 0), native.rrRequests.last().biasCurrentColor)
 				assertEquals(if (hasGuides) noisyHdrColor else sceneColor, native.evaluatedRequests.last().color)
-                assertEquals(if (hasGuides) reflection else null, native.presentTargets.last().reflection)
 			}
 
 			val resettingGuides = guides.copy(resetHistory = true)
@@ -606,6 +599,7 @@ class EvaluationSubmissionTest {
 			return images ?: EvaluationImages(
 				ImageBinding(100L + acquireCalls, 200L + acquireCalls, 83),
 				ImageBinding(300L + acquireCalls, 400L + acquireCalls, 37),
+				ImageBinding(601L, 602L, 97),
 			).also { images = it }
 		}
 		override fun releaseImages(): Int { releaseCalls++; images = null; return StreamlineSession.SUCCESS_RESULT }

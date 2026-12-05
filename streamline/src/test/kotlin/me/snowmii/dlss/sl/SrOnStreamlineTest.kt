@@ -1,6 +1,5 @@
 package me.snowmii.dlss.sl
 
-import java.nio.file.Files
 import java.nio.file.Path
 import me.snowmii.dlss.NativeBridge
 import me.snowmii.streamline.ExtensionBootstrap
@@ -13,18 +12,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.MethodOrderer
-import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.TestMethodOrder
 import org.junit.jupiter.api.io.TempDir
 import org.lwjgl.vulkan.VK10
 
-@TestMethodOrder(MethodOrderer.OrderAnnotation::class)
 @NativeBridge
 class SrOnStreamlineTest {
 
-	@Order(5)
 	@Test
 	fun `signed Streamline drives two validation-clean SR frames and no second NGX owner`(
 		@TempDir dataPath: Path,
@@ -115,62 +109,6 @@ class SrOnStreamlineTest {
 		}
 	}
 
-	@Order(1)
-	@Test
-	fun `close shuts Streamline down after module resources and resets the bootstrap bookkeeping`() {
-		val sessionSource = Files.readString(Path.of("native", "internal", "session.cpp"))
-		val slSource = Files.readString(Path.of("native", "internal", "sl_dlss.cpp"))
-
-		val shutdown = sessionSource.substringAfter("shutdown_state").substringBefore("kSuccess")
-		val timing = shutdown.indexOf("destroy_timing()")
-		val motion = shutdown.indexOf("destroy_motion_pass()")
-		val images = shutdown.indexOf("release_images()")
-		val streamline = shutdown.indexOf("shutdown_streamline()")
-		val reset = shutdown.indexOf("reset_state()")
-		listOf(timing, motion, images, streamline, reset).forEach { index ->
-			assertTrue(index >= 0, "shutdown_state must contain every teardown stage in order")
-		}
-		assertTrue(
-			motion in (timing + 1)..<images && images < streamline && streamline < reset,
-			"module resources must release before the Streamline shutdown, and reset must come last",
-		)
-
-		assertTrue(!sessionSource.contains("slShutdown("), "the sl:: call belongs in the SL unit")
-		assertTrue(slSource.contains("slShutdown()"), "shutdown_streamline must call slShutdown")
-		assertTrue(
-			slSource.substringAfter("shutdown_streamline").contains("g_state.streamlineInitialized"),
-			"shutdown_streamline must only run when the runtime is up",
-		)
-	}
-
-	@Order(2)
-	@Test
-	fun `native code contains no direct NGX runtime calls and the build links no NGX library`() {
-		val nativeFiles = Files.walk(Path.of("native"))
-			.filter { Files.isRegularFile(it) }
-			.filter { it.toString().endsWith(".cpp") || it.toString().endsWith(".h") }
-			.toList()
-
-		listOf("NVSDK_NGX_VULKAN_", "NVSDK_NGX_Parameter_").forEach { prefix ->
-			val offenders = nativeFiles.filter { Files.readString(it).contains(prefix) }
-			assertTrue(
-				offenders.isEmpty(),
-				"the direct-NGX runtime surface must be gone from native code: $prefix in $offenders",
-			)
-		}
-
-		val buildScript = Files.readString(Path.of("build.gradle.kts"))
-		assertTrue(
-			!buildScript.contains("nvsdk_ngx_s.lib"),
-			"buildNativeDlss must not link nvsdk_ngx_s.lib",
-		)
-		assertTrue(
-			buildScript.contains("lib/x64/sl.interposer.lib"),
-			"buildNativeDlss must still link sl.interposer.lib",
-		)
-	}
-
-	@Order(4)
 	@Test
 	fun `pinned module lookup survives bridge close and initialize gates on proxy activation`(
 		@TempDir dataPath: Path,

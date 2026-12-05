@@ -161,6 +161,7 @@ class MotionVectorRouteTest {
 		override fun acquireImages(): EvaluationImages = EvaluationImages(
 			ImageBinding(401L, 402L, 124),
 			ImageBinding(501L, 502L, 37),
+			ImageBinding(601L, 602L, 97),
 		)
 
 		override fun releaseImages(): Int = StreamlineSession.SUCCESS_RESULT

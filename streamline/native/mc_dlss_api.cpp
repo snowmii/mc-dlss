@@ -9,7 +9,6 @@
 #include "internal/session.h"
 #include "internal/sl_dlss.h"
 #include "internal/state.h"
-#include "internal/tonemap.h"
 #include "internal/timing.h"
 
 #include <sl.h>
@@ -601,6 +600,10 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_evaluate(const McDlssEvaluateInfo* info
         VkImageLayout rrSpecularMotionEntry = VK_IMAGE_LAYOUT_UNDEFINED;
         const VkImageLayout rrBiasEntry = current_layout_of(g_state.rrBiasCurrentColor.image);
         if (g_state.rrArmed) {
+            const uint64_t displayOutput = to_uint64(g_state.outputImage.image);
+            add_pre_transition({g_state.outputImage.image, image_range_of(false), current_layout_of(displayOutput),
+                                kDlssOutputLayout, kEvalStages, kEvalStages, kEvalAccess, kEvalAccess});
+            note_layout_after_transition(displayOutput, kDlssOutputLayout);
             rrAlbedoEntry = current_layout_of(g_state.rrDiffuseAlbedo.image);
             rrSpecularAlbedoEntry = current_layout_of(g_state.rrSpecularAlbedo.image);
             rrNormalEntry = current_layout_of(g_state.rrNormalRoughness.image);
@@ -916,25 +919,6 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_present_output(const McDlssPresentInfo*
 
         const VkCommandBuffer recordingBuffer =
             from_uint64<VkCommandBuffer>(info->command_buffer);
-        if (g_state.rrArmed) {
-            const bool direct = info->image_view != 0 &&
-                info->image_format == static_cast<uint32_t>(VK_FORMAT_R8G8B8A8_UNORM) &&
-                (info->image_usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 &&
-                info->image != info->reflection.image;
-            const McDlssImage toneMapOutput = direct
-                ? McDlssImage{info->image_view, info->image, info->image_format}
-                : McDlssImage{to_uint64(g_state.outputImage.view), to_uint64(g_state.outputImage.image),
-                              static_cast<uint32_t>(kOutputFormat)};
-            const int32_t toneMapResult = record_tone_map(recordingBuffer, g_state.exposure,
-                                                         info->reflection, toneMapOutput);
-            if (toneMapResult != kSuccess) {
-                return toneMapResult;
-            }
-            if (direct) {
-                mark_frame_timing(recordingBuffer, 3);
-                return kSuccess;
-            }
-        }
         const VkImage destination = from_uint64<VkImage>(info->image);
         const VkImageSubresourceRange destinationRange = image_range_of(false);
         const VkImageSubresourceRange outputRange = image_range_of(false);
@@ -999,16 +983,6 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_set_exposure(const float exposure) {
                 record_rr_options();
             }
         }
-        return kSuccess;
-    } catch (...) {
-        return kFailure;
-    }
-}
-
-MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_set_tonemap_operator(const int32_t op) {
-    try {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        g_state.toneMapOperator = op >= 0 ? op : 0;
         return kSuccess;
     } catch (...) {
         return kFailure;

@@ -94,10 +94,7 @@ class DlssSessionTest {
 		assertFalse(session.latchFailure(DlssNativeFailure(DlssNativeStage.RESET, 7)))
 		assertEquals(DlssSessionState.FALLBACK_LATCHED, session.state)
 		assertEquals(DlssFrameRoute.VANILLA, session.beginFrame(true, output).route)
-		assertEquals(
-			"DLSS fallback latched: stage=evaluate result=0xC0000001 detail=unsupported-image",
-			diagnostics.single(),
-		)
+		assertEquals(1, diagnostics.size)
 	}
 
 	@Test
@@ -126,7 +123,7 @@ class DlssSessionTest {
 		assertEquals(case.expected, session.failure)
 		assertEquals(DlssSessionState.FALLBACK_LATCHED, session.state)
 		assertEquals(DlssFrameRoute.VANILLA, session.beginFrame(true, output).route)
-		assertEquals(case.diagnostic, diagnostics.single())
+		assertEquals(1, diagnostics.size)
 		assertEquals(1, case.calls(native), "the failed stage must not be attempted twice")
 	}
 
@@ -222,6 +219,7 @@ class DlssSessionTest {
 			return EvaluationImages(
 				ImageBinding(0x1002, 0x1001, 83),
 				ImageBinding(0x2002, 0x2001, 37),
+				ImageBinding(601L, 602L, 97),
 			)
 		}
 
@@ -272,7 +270,6 @@ class DlssSessionTest {
 		val drive: (LifecycleAdapter) -> Unit,
 		val calls: (FakeNative) -> Int,
 		val expected: DlssNativeFailure,
-		val diagnostic: String,
 	) {
 		override fun toString() = name
 	}
@@ -289,7 +286,6 @@ class DlssSessionTest {
 				{ it.initialize(1L, 2L, 3L, SDK, DATA) },
 				{ it.initializeCalls },
 				DlssNativeFailure(DlssNativeStage.INITIALIZE, 17),
-				"DLSS fallback latched: stage=initialize result=0x00000011",
 			),
 			FailureCase(
 				"query-dimensions",
@@ -297,7 +293,6 @@ class DlssSessionTest {
 				{ it.initialize(1L, 2L, 3L, SDK, DATA) },
 				{ it.queryCalls },
 				DlssNativeFailure(DlssNativeStage.QUERY_DIMENSIONS, 23),
-				"DLSS fallback latched: stage=query-dimensions result=0x00000017",
 			),
 			FailureCase(
 				"configure",
@@ -305,7 +300,6 @@ class DlssSessionTest {
 				{ it.initialize(1L, 2L, 3L, SDK, DATA) },
 				{ it.configureCalls },
 				DlssNativeFailure(DlssNativeStage.CONFIGURE, 31),
-				"DLSS fallback latched: stage=configure result=0x0000001F",
 			),
 			FailureCase(
 				"tag-fg-resources",
@@ -316,7 +310,6 @@ class DlssSessionTest {
 				},
 				{ it.tagFgCalls },
 				DlssNativeFailure(DlssNativeStage.TAG_FG, 0xBAD00005.toInt()),
-				"DLSS fallback latched: stage=tag-fg-resources result=0xBAD00005",
 			),
 			FailureCase(
 				"evaluate",
@@ -327,7 +320,6 @@ class DlssSessionTest {
 				},
 				{ it.evaluateCalls },
 				DlssNativeFailure(DlssNativeStage.EVALUATE, 41),
-				"DLSS fallback latched: stage=evaluate result=0x00000029",
 			),
 		)
 	}

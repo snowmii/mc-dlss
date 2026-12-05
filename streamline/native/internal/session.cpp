@@ -4,7 +4,6 @@
 #include "internal/motion.h"
 #include "internal/sl_dlss.h"
 #include "internal/state.h"
-#include "internal/tonemap.h"
 #include "internal/timing.h"
 
 namespace mc_dlss {
@@ -12,7 +11,6 @@ namespace mc_dlss {
 int32_t shutdown_state() noexcept {
     g_state.sessionReady = false;
     destroy_timing();
-    destroy_tone_map_pass();
     destroy_motion_pass();
     release_images();
     // Streamline's plugins keep their worker threads (CUDA/NGX) running until slShutdown, and

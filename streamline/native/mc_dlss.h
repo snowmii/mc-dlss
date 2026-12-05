@@ -469,19 +469,13 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_write_motion(const McDlssMotionInfo* in
  * initialize, before configure, or before the images are acquired records nothing and fails.
  *
  * The destination is the engine's output-sized colour target, a single-level, single-layer
- * 2D image; the subresource range is therefore derived, not carried. A destination view,
- * format, and actual Vulkan usage enable direct RR tone mapping. Zero metadata retains
- * the scratch-and-copy path for callers whose target cannot accept storage writes.
+ * 2D image; the subresource range is therefore derived, not carried.
  */
 typedef struct McDlssPresentInfo {
     uint64_t command_buffer;
     uint64_t image;
     uint32_t width;
     uint32_t height;
-    McDlssImage reflection; /* Optional weighted HDR layer, RR presentation only. */
-    uint64_t image_view;
-    uint32_t image_format;
-    uint32_t image_usage;
 } McDlssPresentInfo;
 
 MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_present_output(const McDlssPresentInfo* info);
@@ -1057,7 +1051,6 @@ MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_query_motion_probe(float* motion_x, flo
                                                              float* depth, int32_t* slot);
 
 MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_set_exposure(const float exposure);
-MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_set_tonemap_operator(const int32_t op);
 MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_reset(void);
 /* Explicit host teardown, even before initialize. Caller must quiesce the live device first. */
 MC_DLSS_API int32_t MC_DLSS_CALL mc_dlss_shutdown_streamline(void);

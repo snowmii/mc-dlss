@@ -3,6 +3,7 @@ package me.snowmii.dlss.api
 import me.snowmii.dlss.RRModelPreset
 import me.snowmii.dlss.api.ImageBinding
 import java.util.function.Supplier
+import org.lwjgl.vulkan.VkCommandBuffer
 
 /**
  * DLSS Ray Reconstruction arming from a guide producer (Lumina).
@@ -33,10 +34,6 @@ object RayReconstruction {
 	@Volatile
 	var exposure: Float = 1.0f
 
-	@JvmField
-	@Volatile
-	var tonemapOperator: Int = 0
-
 	@Volatile
 	private var resetRequested: Boolean = false
 
@@ -54,6 +51,11 @@ object RayReconstruction {
 	}
 }
 
+/** Maps the reconstructed HDR frame to the displayed RGBA8 image; both rest in `VK_IMAGE_LAYOUT_GENERAL`. */
+fun interface RayReconstructionDisplay {
+	fun record(command: VkCommandBuffer, radiance: ImageBinding, output: ImageBinding, width: Int, height: Int)
+}
+
 /**
  * One frame of RR guide bindings. [noisyColor] is ScalingInputColor (HDR).
  * [depth] optionally replaces device depth for virtual mirror surfaces. mc-dlss reconstructs
@@ -64,13 +66,12 @@ data class RayReconstructionGuides(
 	val diffuseAlbedo: ImageBinding,
 	val specularAlbedo: ImageBinding,
 	val normalRoughness: ImageBinding,
+	val display: RayReconstructionDisplay,
 	val specularHitDistance: ImageBinding = ImageBinding(0L, 0L, 0),
 	val resetHistory: Boolean = false,
 	val depth: ImageBinding? = null,
 	/** Reflection motion in the same NDC units as the main motion field. */
 	val specularMotion: ImageBinding? = null,
-	/** Fresnel-weighted HDR reflection layer, added after RR and before tone mapping. */
-	val reflection: ImageBinding? = null,
 	/**
 	 * Current-frame per-pixel history rejection hint (Streamline BiasCurrentColorHint, not ReactiveMask).
 	 * Input-color-sized binary R channel: 0 retains history, 1 biases current color. Supported formats:

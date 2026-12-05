@@ -79,8 +79,6 @@ class FrameEvaluation(
 		motion: DlssFrameMotion,
 		destinationImage: Long = NO_DESTINATION,
 		camera: DlssCameraSample? = null,
-		destination: ImageBinding? = null,
-		destinationImageUsage: Int = 0,
 	): Boolean {
 		val vulkan = context() ?: return false
 		val held = nativeEvaluationImages ?: adapter.acquireImages()?.also { nativeEvaluationImages = it } ?: return false
@@ -91,7 +89,7 @@ class FrameEvaluation(
 		val buffer = vulkan.allocateRecordingCommandBuffer()
 		var recorded = false
 		try {
-			recorded = recordFrame(buffer, frame, destinationImage, destination, destinationImageUsage)
+			recorded = recordFrame(buffer, frame, held, destinationImage)
 		} finally {
 			if (!recorded) previousEvaluationUsedRr = null
 			vulkan.enqueueOnEngineEncoder(buffer)
@@ -115,9 +113,8 @@ class FrameEvaluation(
 	private fun recordFrame(
 		buffer: VkCommandBuffer,
 		frame: EvaluationFrame,
+		held: EvaluationImages,
 		destinationImage: Long,
-		destination: ImageBinding?,
-		destinationImageUsage: Int,
 	): Boolean = timed(buffer, "g-dlss-total") {
 		val scene = frame.scene
 		val fg = frame.fg
@@ -129,8 +126,11 @@ class FrameEvaluation(
 			timed(buffer, if (frame.rr != null) "g-dlss-rr" else "g-dlss-sr") {
 				recordSuperResolution(buffer, frame, motionScene.depth)
 			} && (destinationImage == NO_DESTINATION || timed(buffer, "g-dlss-output-copy") {
-				val reflection = if (previousEvaluationUsedRr == true) frame.rr?.reflection else null
-				copyDlssOutput(buffer, destinationImage, reflection, destination, destinationImageUsage)
+				if (previousEvaluationUsedRr == true) {
+					val size = adapter.outputDimensions
+					checkNotNull(frame.rr).display.record(buffer, held.rrOutput, held.output, size.width, size.height)
+				}
+				adapter.presentOutput(PresentTarget(handle, destinationImage))
 			}) && (fg == null || timed(buffer, "g-dlss-fg-end") {
 				recordDepthMotion(handle, frame, if (previousEvaluationUsedRr == true) motionScene.depth else scene.depth,
 					motionScene.depth) && recordFrameGenerationEnd(handle, motionScene, fg)
@@ -151,17 +151,6 @@ class FrameEvaluation(
 		lastConfiguredBackBuffers = 0
 		adapter.releaseImages()
 	}
-
-	private fun copyDlssOutput(
-		buffer: VkCommandBuffer,
-		destinationImage: Long,
-		reflection: ImageBinding?,
-		destination: ImageBinding?,
-		imageUsage: Int,
-	): Boolean = adapter.presentOutput(
-		if (destination != null) PresentTarget(buffer.address(), destination, null, reflection, imageUsage)
-		else PresentTarget(buffer.address(), destinationImage, null, reflection),
-	)
 
 	private fun recordSuperResolution(
 		buffer: VkCommandBuffer,
@@ -192,7 +181,6 @@ class FrameEvaluation(
 		val rr = frame.rr ?: return adapter.prepareRayReconstruction(RrPrepareRequest(enabled = false))
 		val camera = checkNotNull(frame.camera)
 		adapter.setExposure(RayReconstruction.exposure)
-		adapter.setTonemapOperator(RayReconstruction.tonemapOperator)
 		val worldToView = Matrix4f(camera.viewRotation)
 		return adapter.prepareRayReconstruction(RrPrepareRequest(
 			enabled = true,

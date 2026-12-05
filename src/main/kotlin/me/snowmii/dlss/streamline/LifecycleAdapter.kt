@@ -193,17 +193,6 @@ class LifecycleAdapter(
 		}
 	}
 
-	fun setTonemapOperator(op: Int): Boolean {
-		if (session.state != DlssSessionState.READY) {
-			return false
-		}
-		return try {
-			native.setTonemapOperator(op) == NATIVE_SUCCESS
-		} catch (_: Throwable) {
-			false
-		}
-	}
-
 	fun tagFgResources(request: FgTagRequest): Boolean {
 		if (session.state != DlssSessionState.READY) {
 			return false
@@ -355,6 +344,9 @@ class LifecycleAdapter(
 		}
 	}
 
+	val outputDimensions
+		get() = session.outputDimensions
+
 	fun presentOutput(destination: PresentTarget): Boolean {
 		if (session.state != DlssSessionState.READY) {
 			return false
@@ -362,8 +354,7 @@ class LifecycleAdapter(
 
 		return invokeStatus(DlssNativeStage.PRESENT_OUTPUT) {
 			native.presentOutput(
-				PresentTarget(destination.commandBuffer, destination.image, session.outputDimensions, destination.reflection,
-					destination.imageView, destination.imageFormat, destination.imageUsage),
+				PresentTarget(destination.commandBuffer, destination.image, session.outputDimensions),
 			)
 		}
 	}

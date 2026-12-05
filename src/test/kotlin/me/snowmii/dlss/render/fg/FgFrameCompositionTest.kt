@@ -97,7 +97,7 @@ class FgFrameCompositionTest {
 		val previousEnabled = RayReconstruction.enabled
 		val previousGuides = RayReconstruction.guides
 		val rayDepth = ImageBinding(801L, 802L, 100)
-		val guides = RayReconstructionGuides(scene().color, scene().color, scene().color, scene().color, depth = rayDepth)
+		val guides = RayReconstructionGuides(scene().color, scene().color, scene().color, scene().color, { _, _, _, _, _ -> }, depth = rayDepth)
 		RayReconstruction.enabled = true
 		try {
 			for ((depth, rejectRr) in listOf(rayDepth to false, null to false, rayDepth to true)) {
@@ -442,6 +442,7 @@ class FgFrameCompositionTest {
 		override fun acquireImages(): EvaluationImages = EvaluationImages(
 			ImageBinding(401L, 402L, 124),
 			ImageBinding(501L, 502L, 37),
+			ImageBinding(601L, 602L, 97),
 		)
 
 		override fun releaseImages(): Int = StreamlineSession.SUCCESS_RESULT

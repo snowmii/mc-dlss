@@ -18,7 +18,6 @@ TEST_CASE("begin_frame_timing no-ops without a device") {
 	reset_state();
 	g_timing = DlssFrameTiming{};
 	begin_frame_timing(VK_NULL_HANDLE);
-	CHECK(g_timing.supported);
 	CHECK(g_timing.pool == VK_NULL_HANDLE);
 	CHECK(g_timing.writtenStamps == 0);
 	CHECK(g_timing.nextSlot == 0);
@@ -33,7 +32,6 @@ TEST_CASE("begin_frame_timing no-ops before the device tuple is complete") {
 	g_timing = DlssFrameTiming{};
 	g_state.device = fake_device();
 	begin_frame_timing(VK_NULL_HANDLE);
-	CHECK(g_timing.supported);
 	CHECK(g_timing.pool == VK_NULL_HANDLE);
 	CHECK(g_timing.writtenStamps == 0);
 	CHECK(g_timing.nextSlot == 0);

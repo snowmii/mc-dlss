@@ -82,7 +82,7 @@ TEST_CASE("RR bias tags current guide and emits SDK-safe empty resource for SR o
     store_rr_guides(info);
     sl::Resource resource{};
     auto tag = make_rr_bias_current_color_tag(resource);
-    CHECK(tag.type == 29);
+    CHECK(tag.type == sl::kBufferTypeBiasCurrentColorHint);
     CHECK(tag.resource == &resource);
     CHECK(tag.lifecycle == sl::ResourceLifecycle::eValidUntilPresent);
     CHECK(tag.extent.width == 960);
@@ -102,7 +102,6 @@ TEST_CASE("RR bias tags current guide and emits SDK-safe empty resource for SR o
     sl::Resource disocclusionResource{};
     auto disocclusionTag = make_rr_disocclusion_mask_tag(disocclusionResource);
     CHECK(disocclusionTag.type == sl::kBufferTypeDisocclusionMask);
-    CHECK(disocclusionTag.type == 11);
     CHECK(disocclusionTag.resource == &disocclusionResource);
     CHECK(disocclusionTag.lifecycle == sl::ResourceLifecycle::eValidUntilPresent);
     CHECK(disocclusionTag.extent.width == 960);

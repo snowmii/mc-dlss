@@ -65,7 +65,7 @@ TEST_CASE("reset_state returns every recorded field to its default") {
 	CHECK(g_state.qualityMode == defaults.qualityMode);
 	CHECK(g_state.fgOptions.recorded == defaults.fgOptions.recorded);
 	CHECK(g_state.fgOptions.numBackBuffers == defaults.fgOptions.numBackBuffers);
-	CHECK(g_state.fgOptions.numFramesToGenerate == 1);
+	CHECK(g_state.fgOptions.numFramesToGenerate == defaults.fgOptions.numFramesToGenerate);
 	CHECK(g_state.reflexOptionsRecorded == defaults.reflexOptionsRecorded);
 	CHECK(g_state.reflexMode == defaults.reflexMode);
 	CHECK(g_state.reflexSetOptionsCalls == defaults.reflexSetOptionsCalls);

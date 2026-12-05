@@ -12,11 +12,11 @@
     "VideoSettingsScreenMixin",
     "VideoSettingsVsyncLockMixin",
     "blaze3d.VulkanGpuSurfaceMixin",
-    "blaze3d.VulkanGpuTextureMixin",
     "blaze3d.VulkanInstanceExtensionMixin",
     "renderer.GameRendererMixin",
     "renderer.GuiRendererMixin",
-    "renderer.LevelRendererWorldPhaseMixin",
+    "renderer.LevelRendererSubmitAccessor",
+    "renderer.LevelRendererSeeThroughMixin",
     "renderer.SubmitNodeCollectionMixin"
   ],
   "injectors": {

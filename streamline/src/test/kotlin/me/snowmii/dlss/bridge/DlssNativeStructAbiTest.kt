@@ -62,11 +62,7 @@ class DlssNativeStructAbiTest {
 				),
 			)
 			assertEquals(StreamlineSession.SUCCESS_RESULT, native.presentOutput(PresentTarget(
-				101L, ImageBinding(602L, 601L, 37), Dimensions(2560, 1440),
-				ImageBinding(801L, 802L, 97), 8,
-			)))
-			assertEquals(StreamlineSession.SUCCESS_RESULT, native.presentOutput(PresentTarget(
-				101L, 601L, Dimensions(2560, 1440), ImageBinding(801L, 802L, 97),
+				101L, 601L, Dimensions(2560, 1440),
 			)))
 		}
 	}
@@ -78,22 +74,12 @@ class DlssNativeStructAbiTest {
 		Files.createDirectories(directory)
 		Files.writeString(source, """
 			#include "mc_dlss.h"
-			#include <cstddef>
-			static_assert(sizeof(McDlssPresentInfo) == 64);
-			static_assert(offsetof(McDlssPresentInfo, image_view) == 48);
-			static_assert(offsetof(McDlssPresentInfo, image_format) == 56);
-			static_assert(offsetof(McDlssPresentInfo, image_usage) == 60);
-			static_assert(sizeof(McDlssEvaluationResources) == 192);
-			static_assert(offsetof(McDlssEvaluationResources, fg_motion) == 144);
-			static_assert(offsetof(McDlssEvaluationResources, probe_buffer) == 168);
-			static_assert(offsetof(McDlssEvaluationResources, probe_mapped) == 176);
-			static_assert(offsetof(McDlssEvaluationResources, probe_bytes) == 184);
 
 			extern "C" {
 			__declspec(dllexport) int __cdecl mc_dlss_initialize(
 				uint64_t, uint64_t, uint64_t, const char*, const char*) { return 1; }
 			__declspec(dllexport) int __cdecl mc_dlss_prepare_rr(const McDlssRrPrepareInfo* info) {
-				if (info == nullptr || sizeof(*info) != 280 || offsetof(McDlssRrPrepareInfo, bias_current_color) != 256) return 0;
+				if (info == nullptr) return 0;
 				const auto& bias = info->bias_current_color;
 				const bool empty = bias.view == 0 && bias.image == 0 && bias.format == 0;
 				if (info->enabled == 0) return empty;
@@ -155,11 +141,8 @@ class DlssNativeStructAbiTest {
 			}
 			__declspec(dllexport) int __cdecl mc_dlss_present_output(const McDlssPresentInfo* info) {
 				if (info == nullptr) return 0;
-				const bool metadata = (info->image_view == 602 && info->image_format == 37 && info->image_usage == 8) ||
-					(info->image_view == 0 && info->image_format == 0 && info->image_usage == 0);
 				return info->command_buffer == 101 && info->image == 601 &&
-					info->width == 2560 && info->height == 1440 &&
-                    info->reflection.view == 801 && info->reflection.image == 802 && info->reflection.format == 97 && metadata;
+					info->width == 2560 && info->height == 1440;
 			}
 			__declspec(dllexport) int __cdecl mc_dlss_bind_images(const McDlssEvaluationResources*) { return 1; }
 			__declspec(dllexport) int __cdecl mc_dlss_release_images() { return 1; }

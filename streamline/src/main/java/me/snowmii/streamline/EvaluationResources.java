@@ -89,7 +89,7 @@ final class EvaluationResources {
 	}
 
 	EvaluationImages evaluationImages() {
-		return new EvaluationImages(images.get(0).binding(), images.get(1).binding());
+		return new EvaluationImages(images.get(0).binding(), images.get(1).binding(), images.get(2).binding());
 	}
 
 	/** The seven images in McDlssEvaluationResources field order. */

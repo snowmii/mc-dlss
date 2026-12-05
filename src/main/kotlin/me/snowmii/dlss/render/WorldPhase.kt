@@ -260,9 +260,6 @@ class WorldPhase(
 					val destinationImage = (destination.colorTextureView as? VulkanGpuTextureView)
 						?.texture()
 						?.vkImage()
-					val destinationBinding = colorBindingOf(destination)
-					val storageWritable = (destination.colorTexture as? StoragePresentationImage)?.mcDlssStorageWritable() == true
-					val directPresentation = storageWritable && !java.lang.Boolean.getBoolean("mc.dlss.legacy-present")
 					if (evaluation == null || resources == null || destinationImage == null) {
 						false
 					} else {
@@ -272,8 +269,6 @@ class WorldPhase(
 							motion,
 							destinationImage,
 							camera = camera,
-							destination = destinationBinding,
-							destinationImageUsage = if (directPresentation) org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_STORAGE_BIT else 0,
 						)
 					}
 				},

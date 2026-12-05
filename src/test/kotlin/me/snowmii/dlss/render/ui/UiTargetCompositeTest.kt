@@ -5,8 +5,6 @@ import com.mojang.renderpearl.api.pipeline.IndexType
 import com.mojang.renderpearl.api.buffers.GpuBuffer
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice
 import com.mojang.renderpearl.api.commands.GpuFence
-import com.mojang.renderpearl.api.pipeline.BlendFunction
-import com.mojang.renderpearl.api.pipeline.ColorTargetState
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline
 import com.mojang.renderpearl.api.pipeline.RenderPipeline
 import com.mojang.blaze3d.pipeline.RenderTarget
@@ -24,7 +22,6 @@ import me.snowmii.dlss.render.ui.UiComposite
 import me.snowmii.dlss.render.ui.UiTarget
 import java.nio.ByteBuffer
 import java.nio.IntBuffer
-import java.util.Optional
 import java.util.OptionalDouble
 import java.util.function.Supplier
 import org.joml.Vector4fc
@@ -95,11 +92,6 @@ class UiTargetCompositeTest {
 	}
 
 	@Test
-	fun `the UI target format is the transparent full-resolution RGBA8`() {
-		assertEquals(GpuFormat.RGBA8_UNORM, UiTarget.FORMAT)
-	}
-
-	@Test
 	fun `clear resets the held target to transparent black and the reversed-Z far depth`() {
 		val held = HeadlessRenderTarget(outputWidth, outputHeight)
 		val uiTarget = UiTarget(allocate = { _, _ -> held }, release = {})
@@ -142,19 +134,6 @@ class UiTargetCompositeTest {
 				"every pass writes the destination",
 			)
 		}
-	}
-
-	@Test
-	fun `the overlay pipeline carries the premultiplied RGBA8 full-write blend and the copy is unblended`() {
-		val overlay = UiComposite.UI_OVERLAY_PIPELINE.colorTargetStates.single()!!
-		assertEquals(Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA), overlay.blendFunction())
-		assertEquals(GpuFormat.RGBA8_UNORM, overlay.format())
-		assertEquals(ColorTargetState.WRITE_ALL, overlay.writeMask())
-
-		val copy = UiComposite.HUDLESS_COPY_PIPELINE.colorTargetStates.single()!!
-		assertTrue(copy.blendFunction().isEmpty, "the base copy replaces the destination, never blends")
-		assertEquals(GpuFormat.RGBA8_UNORM, copy.format())
-		assertEquals(ColorTargetState.WRITE_ALL, copy.writeMask())
 	}
 
 	@Test

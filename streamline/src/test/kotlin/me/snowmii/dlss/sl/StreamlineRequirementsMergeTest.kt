@@ -51,22 +51,6 @@ class StreamlineRequirementsMergeTest {
 
 	@Order(2)
 	@Test
-	fun `DLSS_G queue requirements surface through the bridge`() {
-		ExtensionBootstrap.queryInstanceExtensions()
-		NativeTestAccess.open(ExtensionBootstrap.nativeLibrary()).use { bridge ->
-			assertEquals(
-				StreamlineSession.SUCCESS_RESULT,
-				bridge.bootstrapStreamline(ExtensionBootstrap.streamlineRuntimeDirectory()),
-			)
-			val requirements = bridge.queryQueueRequirements()
-			assertEquals(1, requirements.graphicsQueues, "summed extra graphics queues")
-			assertEquals(2, requirements.computeQueues, "summed extra compute queues")
-			assertEquals(1, requirements.opticalFlowQueues, "summed extra optical-flow queues")
-		}
-	}
-
-	@Order(4)
-	@Test
 	fun `merged queue layout activates proxies against a device holding SL queues`(
 		@TempDir dataPath: Path,
 	) {

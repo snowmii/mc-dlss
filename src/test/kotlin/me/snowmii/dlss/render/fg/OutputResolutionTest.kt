@@ -57,7 +57,7 @@ class OutputResolutionTest {
 		val resolved = fixture.frame(target)
 
 		assertSame(target, resolved, "a pinned session renders full-resolution at the client's size")
-		assertEquals("unsupported-output-size", fixture.route?.frame?.reason)
+		assertEquals(DlssFrameRoute.VANILLA, fixture.route?.frame?.route)
 		assertEquals(configured, fixture.runtime.outputDimensions, "the pin must hold")
 		assertEquals(configured, fixture.native.configuredOutput, "and nothing may reconfigure it")
 	}
@@ -70,8 +70,8 @@ class OutputResolutionTest {
 
 		val duringChange = fixture.frame(HeadlessRenderTarget(configured))
 		assertEquals(
-			"unsupported-output-size",
-			fixture.route?.frame?.reason,
+			DlssFrameRoute.VANILLA,
+			fixture.route?.frame?.route,
 			"the frame that first reports a new size renders at that size, vanilla",
 		)
 		assertEquals(configured.width, duringChange.width)
@@ -92,7 +92,7 @@ class OutputResolutionTest {
 
 		listOf(1930, 1940, 1950, 1960).forEach { width ->
 			fixture.frame(HeadlessRenderTarget(Dimensions(width, 1080)))
-			assertEquals("unsupported-output-size", fixture.route?.frame?.reason)
+			assertEquals(DlssFrameRoute.VANILLA, fixture.route?.frame?.route)
 		}
 
 		assertEquals(configuresBefore, fixture.native.configureCalls, "an unsettled drag must not reconfigure")
@@ -131,7 +131,7 @@ class OutputResolutionTest {
 		fixture.frame(HeadlessRenderTarget(windowed))
 
 		assertEquals(configured, fixture.runtime.outputDimensions, "a refused reconfigure changes nothing")
-		assertEquals("unsupported-output-size", fixture.route?.frame?.reason)
+		assertEquals(DlssFrameRoute.VANILLA, fixture.route?.frame?.route)
 	}
 
 	private fun fixture(
@@ -246,6 +246,7 @@ class OutputResolutionTest {
 		override fun acquireImages() = EvaluationImages(
 			ImageBinding(0x1002, 0x1001, 83),
 			ImageBinding(0x2002, 0x2001, 37),
+			ImageBinding(601L, 602L, 97),
 		)
 
 		override fun releaseImages() = StreamlineSession.SUCCESS_RESULT

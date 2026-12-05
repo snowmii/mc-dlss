@@ -88,11 +88,7 @@ public final class Native implements AutoCloseable, StreamlineSession {
 		JAVA_LONG.withName("command_buffer"),
 		JAVA_LONG.withName("image"),
 		JAVA_INT.withName("width"),
-		JAVA_INT.withName("height"),
-        IMAGE_LAYOUT.withName("reflection"),
-        JAVA_LONG.withName("image_view"),
-        JAVA_INT.withName("image_format"),
-        JAVA_INT.withName("image_usage")
+		JAVA_INT.withName("height")
 	).withName("McDlssPresentInfo");
 
 	private static final StructLayout TAG_LAYOUT = MemoryLayout.structLayout(
@@ -208,12 +204,6 @@ public final class Native implements AutoCloseable, StreamlineSession {
 	private static final VarHandle PRESENT_IMAGE = field(PRESENT_LAYOUT, "image");
 	private static final VarHandle PRESENT_WIDTH = field(PRESENT_LAYOUT, "width");
 	private static final VarHandle PRESENT_HEIGHT = field(PRESENT_LAYOUT, "height");
-    private static final VarHandle PRESENT_IMAGE_VIEW = field(PRESENT_LAYOUT, "image_view");
-    private static final VarHandle PRESENT_IMAGE_FORMAT = field(PRESENT_LAYOUT, "image_format");
-    private static final VarHandle PRESENT_IMAGE_USAGE = field(PRESENT_LAYOUT, "image_usage");
-    private static final VarHandle PRESENT_REFLECTION_VIEW = field(PRESENT_LAYOUT, "reflection", "view");
-    private static final VarHandle PRESENT_REFLECTION_IMAGE = field(PRESENT_LAYOUT, "reflection", "image");
-    private static final VarHandle PRESENT_REFLECTION_FORMAT = field(PRESENT_LAYOUT, "reflection", "format");
 
 	private static final VarHandle TAG_COMMAND_BUFFER = field(TAG_LAYOUT, "command_buffer");
 	private static final VarHandle TAG_COLOR_VIEW = field(TAG_LAYOUT, "color", "view");
@@ -315,7 +305,6 @@ public final class Native implements AutoCloseable, StreamlineSession {
 	private final MethodHandle tagFgResources;
 	private final MethodHandle presentHandoff;
 	private final MethodHandle setExposure;
-	private final MethodHandle setTonemapOperator;
 	private final MethodHandle presentStart;
 	private final MethodHandle presentEnd;
 	private final MethodHandle waitFgInputsIdle;
@@ -571,7 +560,6 @@ public final class Native implements AutoCloseable, StreamlineSession {
 		this.close = bind(lookup, "mc_dlss_close", FunctionDescriptor.of(JAVA_INT));
 		this.shutdownStreamline = bindOptional(lookup, "mc_dlss_shutdown_streamline", FunctionDescriptor.of(JAVA_INT));
 		this.setExposure = bindOptional(lookup, "mc_dlss_set_exposure", FunctionDescriptor.of(JAVA_INT, JAVA_FLOAT));
-		this.setTonemapOperator = bindOptional(lookup, "mc_dlss_set_tonemap_operator", FunctionDescriptor.of(JAVA_INT, JAVA_INT));
 		this.reprojectionScratch = arena.allocate(JAVA_FLOAT, 16);
 		this.evaluateScratch = arena.allocate(EVALUATE_LAYOUT);
 		this.motionScratch = arena.allocate(MOTION_LAYOUT);
@@ -1241,11 +1229,6 @@ public final class Native implements AutoCloseable, StreamlineSession {
 			PRESENT_IMAGE.set(info, 0L, target.image());
 			PRESENT_WIDTH.set(info, 0L, output.width());
 			PRESENT_HEIGHT.set(info, 0L, output.height());
-            PRESENT_IMAGE_VIEW.set(info, 0L, target.imageView());
-            PRESENT_IMAGE_FORMAT.set(info, 0L, target.imageFormat());
-            PRESENT_IMAGE_USAGE.set(info, 0L, target.imageUsage());
-            writeImage(info, PRESENT_REFLECTION_VIEW, PRESENT_REFLECTION_IMAGE, PRESENT_REFLECTION_FORMAT,
-                target.reflection() != null ? target.reflection() : new ImageBinding(0L, 0L, 0));
 			return (int)this.presentOutput.invokeExact(info);
 		} catch (Throwable error) {
 			throw nativeError("present-output", error);
@@ -1353,16 +1336,6 @@ public final class Native implements AutoCloseable, StreamlineSession {
 			return (int) this.setExposure.invokeExact(exposure);
 		} catch (Throwable error) {
 			throw nativeError("set-exposure", error);
-		}
-	}
-
-	@Override
-	public int setTonemapOperator(final int op) {
-		if (this.setTonemapOperator == null) return SUCCESS;
-		try {
-			return (int) this.setTonemapOperator.invokeExact(op);
-		} catch (Throwable error) {
-			throw nativeError("set-tonemap-operator", error);
 		}
 	}
 

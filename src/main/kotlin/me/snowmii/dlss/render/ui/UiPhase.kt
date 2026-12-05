@@ -1,8 +1,13 @@
 package me.snowmii.dlss.render.ui
 
 import com.mojang.blaze3d.pipeline.RenderTarget
+import com.mojang.blaze3d.ProjectionType
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice
 import com.mojang.renderpearl.api.commands.CommandEncoder
+import com.mojang.renderpearl.api.commands.RenderPass
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor
 import com.mojang.blaze3d.systems.RenderSystem
+import java.util.function.Consumer
 
 class UiPhase(
 	private val target: UiTarget,
@@ -34,6 +39,29 @@ class UiPhase(
 
 	fun endSeeThrough() {
 		isOpen = false
+	}
+
+	fun renderSeeThrough(mainTarget: RenderTarget, projection: GpuBufferSlice?, draw: Consumer<RenderPass>): Boolean {
+		val ui = beginSeeThrough(mainTarget) ?: return false
+		try {
+			val color = ui.colorTextureView ?: return false
+			val descriptor = RenderPassDescriptor.builder { "See through features (DLSS Native)" }
+				.withColorAttachment(color)
+				.build()
+			if (projection != null) RenderSystem.backupProjectionMatrix()
+			try {
+				if (projection != null) RenderSystem.setProjectionMatrix(projection, ProjectionType.PERSPECTIVE)
+				encoder().createRenderPass(descriptor).use { pass ->
+					RenderSystem.bindDefaultUniforms(pass)
+					draw.accept(pass)
+				}
+			} finally {
+				if (projection != null) RenderSystem.restoreProjectionMatrix()
+			}
+			return true
+		} finally {
+			endSeeThrough()
+		}
 	}
 
 	fun beginHand(mainTarget: RenderTarget) {

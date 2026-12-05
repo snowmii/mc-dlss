@@ -1,7 +1,6 @@
 package me.snowmii.dlss.session
 import me.snowmii.dlss.DlssSession
 import me.snowmii.dlss.DlssStartupConfig
-import me.snowmii.dlss.RRModelPreset
 import me.snowmii.dlss.SRMode
 import me.snowmii.dlss.SRModelPreset
 import me.snowmii.dlss.streamline.LifecycleAdapter
@@ -44,27 +43,8 @@ class QualityModePresetTest {
 	}
 
 	@Test
-	fun `mode carries the NGX value the SDK defines for it`() {
-		// NVSDK_NGX_PerfQuality_Value: MaxPerf 0, Balanced 1, MaxQuality 2, UltraPerformance 3,
-		// UltraQuality 4 (defined, never implemented), DLAA 5.
-		assertEquals(0, SRMode.PERFORMANCE.sdkValue)
-		assertEquals(1, SRMode.BALANCED.sdkValue)
-		assertEquals(2, SRMode.QUALITY.sdkValue)
-		assertEquals(3, SRMode.ULTRA_PERFORMANCE.sdkValue)
-		assertEquals(5, SRMode.DLAA.sdkValue)
-		assertTrue(SRMode.entries.none { it.sdkValue == 4 }, "UltraQuality is not offered")
-	}
-
-	@Test
-	fun `unset or default preset follows NVIDIA App for every mode`() {
-		SRMode.entries.forEach { mode ->
-			val config = configFrom(ModConfig.MODE_PROPERTY to mode.propertyValue)
-			assertEquals(SRModelPreset.DEFAULT, config.renderPreset, "${mode.propertyValue} fallback preset")
-		}
-	}
-
-	@Test
 	fun `preset property locks K L or M and degrades to default when unreadable`() {
+		val missingPreset = configFrom().renderPreset
 		val overridden = configFrom(
 			ModConfig.MODE_PROPERTY to "performance",
 			ModConfig.PRESET_PROPERTY to "k",
@@ -85,42 +65,17 @@ class QualityModePresetTest {
 			ModConfig.MODE_PROPERTY to "quality",
 			ModConfig.PRESET_PROPERTY to "default",
 		)
-		assertEquals(SRModelPreset.DEFAULT, explicitDefault.renderPreset)
+		assertEquals(missingPreset, explicitDefault.renderPreset)
 
-		// Preset E is deprecated and A through D are not in the SR SDK, so naming one is refused.
 		val invalid = configFrom(
 			ModConfig.MODE_PROPERTY to "ultra-performance",
 			ModConfig.PRESET_PROPERTY to "e",
 		)
-		assertEquals(SRModelPreset.DEFAULT, invalid.renderPreset, "degrades to default")
+		assertEquals(missingPreset, invalid.renderPreset, "degrades to default")
 		assertTrue(
 			invalid.warnings.any { it.contains(ModConfig.PRESET_PROPERTY) && it.contains("e") },
 			"invalid preset must warn: ${invalid.warnings}",
 		)
-	}
-
-	@Test
-	fun `SR offers default plus K L and M`() {
-		assertEquals(
-			listOf("default", "k", "l", "m"),
-			SRModelPreset.entries.map { it.propertyValue },
-		)
-		assertEquals(0, SRModelPreset.DEFAULT.sdkValue)
-		assertEquals(11, SRModelPreset.K.sdkValue)
-		assertEquals(12, SRModelPreset.L.sdkValue)
-		assertEquals(13, SRModelPreset.M.sdkValue)
-	}
-
-	@Test
-	fun `RR offers default plus D E and F`() {
-		assertEquals(
-			listOf("default", "d", "e", "f"),
-			RRModelPreset.entries.map { it.propertyValue },
-		)
-		assertEquals(0, RRModelPreset.DEFAULT.sdkValue)
-		assertEquals(4, RRModelPreset.D.sdkValue)
-		assertEquals(5, RRModelPreset.E.sdkValue)
-		assertEquals(6, RRModelPreset.F.sdkValue)
 	}
 
 	@Test

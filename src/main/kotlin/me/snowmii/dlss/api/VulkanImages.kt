@@ -20,11 +20,11 @@ fun rayReconstructionGuidesOf(
 	diffuseAlbedo: GpuTextureView,
 	specularAlbedo: GpuTextureView,
 	normalRoughness: GpuTextureView,
+	display: RayReconstructionDisplay,
 	specularHitDistance: GpuTextureView? = null,
 	resetHistory: Boolean = false,
 	depth: GpuTextureView? = null,
 	specularMotion: GpuTextureView? = null,
-	reflection: GpuTextureView? = null,
 ): RayReconstructionGuides? {
 	val noisy = imageBindingOf(noisyColor) ?: return null
 	val diffuse = imageBindingOf(diffuseAlbedo) ?: return null
@@ -33,8 +33,7 @@ fun rayReconstructionGuidesOf(
 	val hit = specularHitDistance?.let(::imageBindingOf) ?: ImageBinding(0L, 0L, 0)
 	val depthBinding = if (depth != null) imageBindingOf(depth) ?: return null else null
 	val specularMotionBinding = if (specularMotion != null) imageBindingOf(specularMotion) ?: return null else null
-	val reflectionBinding = if (reflection != null) imageBindingOf(reflection) ?: return null else null
 	return RayReconstructionGuides(
-		noisy, diffuse, specular, normal, hit, resetHistory, depthBinding, specularMotionBinding, reflectionBinding,
+		noisy, diffuse, specular, normal, display, hit, resetHistory, depthBinding, specularMotionBinding,
 	)
 }

@@ -233,14 +233,9 @@ public interface StreamlineSession extends AutoCloseable {
 	int prepareRayReconstruction(RrPrepareRequest request);
 
 	/**
-	 * Sets the exposure value applied during HDR-to-SDR tone mapping.
+	 * Sets the linear exposure scale Ray Reconstruction is told about.
 	 */
 	default int setExposure(float exposure) { return 0; }
-
-	/**
-	 * Sets the tone mapping operator applied during HDR-to-SDR conversion.
-	 */
-	default int setTonemapOperator(int op) { return 0; }
 
 	/**
 	 * Tags one frame's DLSS-G resources on the caller's command buffer, through Streamline's

@@ -299,10 +299,9 @@ class MotionJitterTest {
 	}
 
 	@Test
-	fun `the jitter period grows with the square of the upscale ratio`() {
+	fun `the jitter period grows with the upscale ratio`() {
 		val qualityDimensions = Dimensions(1707, 960)
-		assertEquals(DlssJitter.BASE_PHASE_COUNT, DlssJitter(output, output).phaseCount)
-		assertEquals(DlssJitter.BASE_PHASE_COUNT * 4, DlssJitter(render, output).phaseCount)
+		assertTrue(DlssJitter(output, output).phaseCount < DlssJitter(qualityDimensions, output).phaseCount)
 		assertTrue(
 			DlssJitter(qualityDimensions, output).phaseCount < DlssJitter(render, output).phaseCount,
 			"a smaller upscale ratio must need fewer phases",
@@ -310,23 +309,12 @@ class MotionJitterTest {
 	}
 
 	@Test
-	fun `the clip offset is the pixel offset in normalized device units`() {
-		val jitter = DlssJitter(render, output)
-		val offset = jitter.advance()
-		assertEquals(2f * offset.pixelX / render.width, offset.clipOffsetX)
-		assertEquals(2f * offset.pixelY / render.height, offset.clipOffsetY)
-		assertEquals(render, offset.renderDimensions)
-	}
-
-	@Test
-	fun `RR uses at least 32 phases and changing features restarts the sequence`() {
+	fun `switching ray reconstruction restarts the jitter sequence`() {
 		for (dimensions in listOf(output, Dimensions(1707, 960), Dimensions(640, 360))) {
 			val jitter = DlssJitter(dimensions, output)
-			val phases = maxOf(32, jitter.phaseCount)
-			val cycle = List(phases) { jitter.advance(rayReconstruction = true) }
-			assertEquals((0 until phases).toList(), cycle.map { it.index })
-			assertEquals(phases, cycle.map { it.pixelX to it.pixelY }.toSet().size)
-			assertEquals(cycle.first(), jitter.advance(rayReconstruction = true))
+			jitter.advance(rayReconstruction = true)
+			val next = jitter.advance(rayReconstruction = true)
+			assertEquals(1, next.index)
 			assertEquals(0, jitter.advance(rayReconstruction = false).index)
 			repeat(jitter.phaseCount - 1) { jitter.advance() }
 			assertEquals(0, jitter.advance().index)

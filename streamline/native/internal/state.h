@@ -171,7 +171,6 @@ struct DlssState {
     float rrWorldToCameraView[16]{};
     float rrCameraViewToWorld[16]{};
     float exposure = 1.0f;
-    int32_t toneMapOperator = 0;
 };
 
 extern DlssState g_state;

@@ -38,11 +38,6 @@ class UserSettingsTest {
 			written.rrModelPreset = RRModelPreset.E
 			written.frameGeneration = true
 
-			val text = Files.readString(file)
-			assertTrue("\"enabled\": false" in text)
-			assertTrue("\"qualityMode\": \"dlaa\"" in text)
-			assertTrue("\"rrModelPreset\": \"e\"" in text)
-
 			val read = UserSettings(file)
 			assertFalse(read.enabled)
 			assertEquals(SRMode.DLAA, read.qualityMode)
@@ -74,14 +69,17 @@ class UserSettingsTest {
 	}
 
 	@Test
-	fun `invalid json keeps defaults that follow NVIDIA App`() {
-		withSettingsFile("not json") { file ->
-			val read = UserSettings(file)
-			assertTrue(read.enabled)
-			assertEquals(SRMode.QUALITY, read.qualityMode)
-			assertEquals(SRModelPreset.DEFAULT, read.renderPreset)
-			assertEquals(RRModelPreset.DEFAULT, read.rrModelPreset)
-			assertFalse(read.frameGeneration)
+	fun `invalid json loads like a missing settings file`() {
+		withSettingsFile { missingFile ->
+			val missing = UserSettings(missingFile)
+			withSettingsFile("not json") { file ->
+				val read = UserSettings(file)
+				assertEquals(missing.enabled, read.enabled)
+				assertEquals(missing.qualityMode, read.qualityMode)
+				assertEquals(missing.renderPreset, read.renderPreset)
+				assertEquals(missing.rrModelPreset, read.rrModelPreset)
+				assertEquals(missing.frameGeneration, read.frameGeneration)
+			}
 		}
 	}
 

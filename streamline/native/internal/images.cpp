@@ -1,7 +1,6 @@
 #include "internal/images.h"
 #include "internal/motion.h"
 
-#include "internal/tonemap.h"
 
 namespace mc_dlss {
 namespace {
@@ -56,7 +55,6 @@ void release_images() noexcept {
     g_state.fgUiImage = DlssBoundImage{};
     g_state.fgMotionImage = DlssBoundImage{};
     release_motion_probe();
-    invalidate_tone_map_bindings();
     invalidate_motion_bindings();
     g_state.imagesRenderWidth = 0;
     g_state.imagesRenderHeight = 0;
